@@ -58,14 +58,14 @@ The Sarvam models run through the API. The OpenCV face models (`yunet.onnx` and 
 
 ### 2. Install the project
 
-If you already have the combined project open in PowerShell, start with the virtual environment commands. For a fresh checkout of the repository, run:
+If you already have the project open in PowerShell, enter `rkp_vision_and_speech` before running the virtual environment commands. For a fresh checkout of the repository, run:
 
 ```powershell
 git clone git@github.com:TeamGenesisVITC/rkp.git
-cd rkp
+cd rkp\rkp_vision_and_speech
 ```
 
-From the folder containing `Run_RKP.cmd`, run:
+From `rkp_vision_and_speech` (the folder containing `Run_RKP.cmd`), run:
 
 ```powershell
 py -3.11 -m venv .venv
@@ -83,15 +83,17 @@ Enter your Sarvam key if prompted. Allow camera and microphone access, wait for 
 
 ## Project layout
 
+All speech and vision application files and face models live in [`rkp_vision_and_speech/`](rkp_vision_and_speech/). Run the commands below from that folder. The project README and `.gitignore` remain at the repository root.
+
 | Path | Purpose |
 | --- | --- |
-| `genesis.py` | Microphone input, turn detection, playback, interruptions, and the combined conversation loop |
-| `dialogue.py` | Sarvam dialogue, reply language and style, and notebook updates |
-| `rkp_room.py` | Face detection, recognition, guest enrollment, and likely-speaker estimation |
-| `yunet.onnx` | OpenCV YuNet face detection model |
-| `sface.onnx` | OpenCV SFace face recognition model |
-| `requirements.txt` | Python dependencies for the combined build |
-| `Run_RKP.cmd` | Windows launcher for speech and vision together |
+| `rkp_vision_and_speech/genesis.py` | Microphone input, turn detection, playback, interruptions, and the combined conversation loop |
+| `rkp_vision_and_speech/dialogue.py` | Sarvam dialogue, reply language and style, and notebook updates |
+| `rkp_vision_and_speech/rkp_room.py` | Face detection, recognition, guest enrollment, and likely-speaker estimation |
+| `rkp_vision_and_speech/yunet.onnx` | OpenCV YuNet face detection model |
+| `rkp_vision_and_speech/sface.onnx` | OpenCV SFace face recognition model |
+| `rkp_vision_and_speech/requirements.txt` | Python dependencies for the combined build |
+| `rkp_vision_and_speech/Run_RKP.cmd` | Windows launcher for speech and vision together |
 
 > `build_patch.py` and `fix_rkp_guest.py` are historical patch helpers. The current application already includes those changes; launch it with `Run_RKP.cmd`.
 
