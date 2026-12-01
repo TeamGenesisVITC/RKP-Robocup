@@ -13,10 +13,12 @@ import time
 import wave
 
 from dialogue import Dialogue, Notebook
+from rkp_call import CallDetector, REPLY as CALL_REPLY, reply_audio
 
 DATABASE = Path(__file__).with_name("genesis.sqlite3")
 RATE = 16000
 FRAME = 320  # WebRTC uses 20 ms of mono PCM at 16 kHz.
+SPEAKER_MOTION_GRACE = 0.25
 
 
 OUTPUT_RATE = 24000
@@ -44,8 +46,13 @@ class Sarvam:
         import requests
         if not hasattr(self.connections, "session"):
             self.connections.session = requests.Session()
-        return self.connections.session.post("https://api.sarvam.ai" + path,
-                                             headers=self.headers, timeout=(8, 45), **kwargs)
+        response = self.connections.session.post("https://api.sarvam.ai" + path,
+                                                 headers=self.headers, timeout=(8, 45), **kwargs)
+        if response.status_code == 403:
+            response.close()
+            raise PermissionError(f"Sarvam returned 403 for {path}. Check the API key and its access. "
+                                  "SARVAM_API_KEY takes precedence over the launch prompt.")
+        return response
 
     def __call__(self, path, **kwargs):
         with self.request(path, **kwargs) as response:
@@ -83,8 +90,10 @@ class Playback:
         self.buffer = bytearray()
         self.capacity = sample_rate * 2 // 4  # At most 250 ms of audio held locally.
 
-    def interrupt(self):
+    def interrupt(self, expected_turn=None):
         with self.condition:
+            if expected_turn is not None and expected_turn != self.generation:
+                return None
             self.generation += 1
             self.buffer.clear()
             self.condition.notify_all()
@@ -183,6 +192,11 @@ def microphone_frames(args, player):
 def listen(args, api):
     import numpy as np
     import webrtcvad
+    try:
+        call_detector = CallDetector(RATE)
+    except Exception as exc:
+        print("Offline voice call unavailable:", exc, flush=True)
+        call_detector = None
     tone_model = None
     if args.tone:
         from transformers import pipeline
@@ -193,15 +207,39 @@ def listen(args, api):
     output_rate = OUTPUT_RATE if args.no_aec else RATE
     player = Playback(output_rate)
     turns, replies = Queue(), Queue()
+    calls = Queue()
+
+    def check_calls():
+        while True:
+            expected_turn, pcm, ended, approved_turn = calls.get()
+            if not player.current(expected_turn):
+                continue
+            try:
+                matched = call_detector.matches(pcm)
+            except Exception as exc:
+                print("Offline voice call check failed:", exc, flush=True)
+                matched = False
+            if not matched:
+                if approved_turn is not None and player.current(expected_turn):
+                    turns.put(approved_turn)
+                continue
+            turn = player.interrupt(expected_turn)
+            if turn is not None:
+                print(f"RKP: {CALL_REPLY}", flush=True)
+                replies.put((turn, CALL_REPLY, None, None, ended, time.monotonic(),
+                             "offline voice call"))
 
     def process():
-        dialogue = Dialogue(api, Notebook(DATABASE))
+        dialogue = Dialogue(api, Notebook(DATABASE)) if api is not None else None
         while True:
-            turn, pcm, ended, submitted = turns.get()
+            turn, pcm, ended, submitted, speaker_track = turns.get()
             started = time.monotonic()
             sent_for_speech = False
             try:
-                scene = room.scene(ended, pcm)
+                if api is None:
+                    print("Speech accepted. General replies are unavailable in offline mode.", flush=True)
+                    continue
+                scene = room.scene(ended, pcm, speaker_track)
                 words, lang = api.hear(pcm)
                 recognized = time.monotonic()
                 if not words:
@@ -246,7 +284,9 @@ def listen(args, api):
                 continue
             try:
                 first = True
-                with closing(api.speak(reply, language, delivery, sample_rate=output_rate)) as chunks:
+                audio = (reply_audio(output_rate) if language is None
+                         else api.speak(reply, language, delivery, sample_rate=output_rate))
+                with closing(audio) as chunks:
                     for chunk in chunks:
                         if not chunk:
                             continue
@@ -267,53 +307,138 @@ def listen(args, api):
     # An interrupted HTTP request may still be waiting for its first bytes.
     for _ in range(2):
         Thread(target=synthesize, daemon=True).start()
+    if call_detector is not None:
+        Thread(target=check_calls, daemon=True).start()
     vad = webrtcvad.Vad(2)
+    call_vad = webrtcvad.Vad(1)
     next_guest_check = 0.0
     preroll = deque(maxlen=15)
-    onset = deque(maxlen=5)
+    call_preroll = deque(maxlen=30)
+    call_onset = deque(maxlen=5)
+    quiet_frame = bytes(2 * FRAME)
     frames = None
     silence = 0
+    speaker_track = None
+    last_speaker_motion = 0.0
+    call_frames = None
+    call_silence = 0
+    # Leave time for a pause between the name and the question.
+    call_pause_frames = max(60, (args.pause_ms + 19) // 20)
+    max_call_frames = 350  # Seven seconds of 20 ms frames.
     mode = "Use headphones." if args.no_aec else "Echo cancellation enabled."
-    print(f"RKP | Team Genesis. Listening. {mode} Press Ctrl+C to exit.", flush=True)
+    print(f"RKP | Team Genesis. Speak toward the robot. {mode} Press Ctrl+C to exit.",
+          flush=True)
+    if call_detector is not None:
+        print('Voice call ready, even off camera. Say "R K P, can you hear me?"', flush=True)
     try:
         with closing(microphone_frames(args, player)) as mic:
             for frame, discontinuity in mic:
                 if discontinuity:
                     print("Audio stream dropped a frame.", flush=True)
+                    call_frames = None
+                    call_preroll.clear()
+                    call_onset.clear()
                     if frames is None:
                         preroll.clear()
-                        onset.clear()
                 voiced = vad.is_speech(frame, RATE)
-                if voiced and not args.no_aec:
+                call_voiced = call_detector is not None and call_vad.is_speech(frame, RATE)
+                if (voiced or call_voiced) and not args.no_aec:
                     # AEC adds low-level comfort noise that can trip the voice detector.
                     samples = np.frombuffer(frame, dtype="<i2")
-                    voiced = np.mean(np.square(samples, dtype=np.float32)) >= 64**2
+                    power = np.mean(np.square(samples, dtype=np.float32))
+                    voiced = voiced and power >= 64**2
+                    call_voiced = call_voiced and power >= 48**2
+                now = time.monotonic()
+                facing, moving = room.addressing(now)
+                speaker = next(iter(moving)) if len(moving) == 1 else None
+                if speaker not in facing:
+                    speaker = None
                 if frames is None:
-                    preroll.append(frame)
-                    onset.append(voiced)
-                    now = time.monotonic()
+                    preroll.append((frame, voiced, facing, moving))
                     if now >= next_guest_check:
                         next_guest_check = now + 0.25
                         idle_turn = player.idle_turn()
-                        greeting = room.newcomer_greeting(now, idle_turn is not None and not any(onset))
+                        greeting = room.newcomer_greeting(now, api is not None and idle_turn is not None
+                                                          and not any(row[1] for row in preroll))
                         if greeting:
                             print("RKP:", greeting, flush=True)
                             replies.put((idle_turn, greeting, "en-IN", "warm", now, now, "new guest"))
-                    if sum(onset) >= 4:
-                        turn = player.interrupt()
-                        frames = list(preroll)
-                        silence = 0
-                        print("Listening to you...", flush=True)
+                    if voiced and speaker is not None:
+                        recent = []
+                        for sample, was_voiced, was_facing, was_moving in reversed(preroll):
+                            if speaker not in was_facing or (was_moving and was_moving != moving):
+                                break
+                            recent.append((sample, was_voiced))
+                        if sum(was_voiced for _, was_voiced in recent[:5]) >= 4:
+                            turn = player.interrupt()
+                            frames = [sample for sample, _ in reversed(recent)]
+                            speaker_track = speaker
+                            last_speaker_motion = now
+                            silence = 0
+                            if call_detector is not None:
+                                if call_frames is None:
+                                    call_frames = list(call_preroll)
+                                    call_silence = 0
+                                call_frames.append(frame)
+                                call_silence = 0 if call_voiced else call_silence + 1
+                            call_preroll.clear()
+                            call_onset.clear()
+                            print("Listening to you...", flush=True)
+                            continue
+                    if call_detector is None:
+                        continue
+                    call_preroll.append(frame)
+                    call_onset.append(call_voiced)
+                    if call_frames is None:
+                        if call_voiced and sum(call_onset) >= 2:
+                            call_frames = list(call_preroll)
+                            call_turn = player.generation
+                            call_silence = 0
+                        continue
+                    if len(call_frames) <= max_call_frames + call_pause_frames:
+                        call_frames.append(frame)
+                    call_silence = 0 if call_voiced else call_silence + 1
+                    if call_silence >= call_pause_frames:
+                        if len(call_frames) - call_silence <= max_call_frames:
+                            pcm = b"".join(call_frames[:len(call_frames) - call_silence + 15])
+                            # Bound background candidates without dropping approved turns.
+                            if calls.qsize() < 2:
+                                calls.put((call_turn, pcm, now - call_silence * 0.02, None))
+                        call_frames = None
+                        preroll.clear()
+                        call_preroll.clear()
+                        call_onset.clear()
                     continue
-                frames.append(frame)
-                silence = 0 if voiced else silence + 1
+                if not player.current(turn):
+                    frames = None
+                    call_frames = None
+                    preroll.clear()
+                    continue
+                if call_frames is not None:
+                    if len(call_frames) <= max_call_frames + call_pause_frames:
+                        call_frames.append(frame)
+                    call_silence = 0 if call_voiced else call_silence + 1
+                if speaker == speaker_track:
+                    last_speaker_motion = now
+                same_speaker = (speaker == speaker_track or (
+                    not moving and speaker_track in facing
+                    and now - last_speaker_motion <= SPEAKER_MOTION_GRACE
+                ))
+                frames.append(frame if same_speaker else quiet_frame)
+                silence = 0 if voiced and same_speaker else silence + 1
                 if silence * 20 >= args.pause_ms or len(frames) >= 1200:
                     if silence:
                         frames = frames[:len(frames) - silence + min(5, silence)]
                     submitted = time.monotonic()
-                    turns.put((turn, b"".join(frames), submitted - silence * 0.02, submitted))
+                    ended = submitted - silence * 0.02
+                    approved_turn = (turn, b"".join(frames), ended, submitted, speaker_track)
+                    if call_frames is not None and len(call_frames) - call_silence <= max_call_frames:
+                        pcm = b"".join(call_frames[:len(call_frames) - call_silence + 15])
+                        calls.put((turn, pcm, ended, approved_turn))
+                    else:
+                        turns.put(approved_turn)
                     frames = None
-                    onset.clear()
+                    call_frames = None
                     preroll.clear()
     finally:
         player.interrupt()
@@ -327,6 +452,7 @@ def main():
     p.add_argument("--input", type=int, help="PortAudio microphone device ID")
     p.add_argument("--output", type=int, help="PortAudio speaker device ID")
     p.add_argument("--no-aec", action="store_true", help="disable echo cancellation (use headphones)")
+    p.add_argument("--offline", action="store_true", help="test the camera and call phrase without Sarvam")
     p.add_argument("--pause-ms", type=int, default=900, help="silence to end a turn (200-2500)")
     p.add_argument("--tone", action="store_true", help="use optional acoustic classifier on English turns")
     speakers = ("shubh aditya rahul rohan amit dev ratan varun manan sumit kabir aayan ashutosh "
@@ -344,7 +470,9 @@ def main():
         return
     if not 200 <= args.pause_ms <= 2500:
         p.error("--pause-ms must be between 200 and 2500")
-    api = Sarvam(args.voice)
+    if args.offline and args.text:
+        p.error("--offline is for voice mode")
+    api = None if args.offline else Sarvam(args.voice)
     if args.text:
         chat = Dialogue(api, Notebook(DATABASE))
         while True:
