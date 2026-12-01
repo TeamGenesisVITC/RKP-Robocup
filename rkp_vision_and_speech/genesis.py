@@ -7,7 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Full, Queue
 from threading import Condition, Thread, local
 import time
 import wave
@@ -61,12 +61,12 @@ class Sarvam:
                       files={"file": ("turn.wav", buf.getvalue(), "audio/wav")})
         return result["transcript"].strip(), result.get("language_code", "")
 
-    def speak(self, text, language, delivery):
+    def speak(self, text, language, delivery, sample_rate=OUTPUT_RATE):
         pace, pitch, temperature = DELIVERIES[delivery]
         payload = {"model": "bulbul:v4-flash" if self.speaker in FLASH_VOICES else "bulbul:v3",
                    "speaker": self.speaker, "language_code": language, "text": text,
                    "pace": pace, "pitch": pitch, "temperature": temperature,
-                   "speech_sample_rate": OUTPUT_RATE, "output_audio_codec": "linear16"}
+                   "speech_sample_rate": sample_rate, "output_audio_codec": "linear16"}
         with self.request("/text-to-speech/stream", stream=True, json=payload) as response:
             response.raise_for_status()
             if "json" in response.headers.get("Content-Type", "").lower():
@@ -76,12 +76,12 @@ class Sarvam:
 
 class Playback:
     """The audio callback consumes PCM; a new turn discards queued audio immediately."""
-    def __init__(self):
+    def __init__(self, sample_rate=OUTPUT_RATE):
         self.condition = Condition()
         self.generation = 0
         self.finished_turn = 0
         self.buffer = bytearray()
-        self.capacity = OUTPUT_RATE * 2 // 4  # At most 250 ms of audio held locally.
+        self.capacity = sample_rate * 2 // 4  # At most 250 ms of audio held locally.
 
     def interrupt(self):
         with self.condition:
@@ -124,8 +124,64 @@ class Playback:
             return True
 
 
-def listen(args, api):
+def microphone_frames(args, player):
     import sounddevice as sd
+
+    if args.no_aec:
+        with (sd.RawInputStream(samplerate=RATE, blocksize=FRAME, channels=1,
+                                dtype="int16", device=args.input) as mic,
+              sd.RawOutputStream(samplerate=OUTPUT_RATE, blocksize=480, channels=1,
+                                 dtype="int16", device=args.output, callback=player.render)):
+            while True:
+                data, overflow = mic.read(FRAME)
+                yield bytes(data), overflow
+
+    import numpy as np
+    from pywebrtc_audio import EchoCanceller
+
+    canceller = EchoCanceller(sample_rate=RATE)
+    captured = Queue(maxsize=8)
+    dropped = False
+
+    def duplex(indata, outdata, frames, timing, status):
+        nonlocal dropped
+        player.render(outdata, frames, timing, status)
+        delay = timing.outputBufferDacTime - timing.inputBufferAdcTime
+        discontinuity = dropped or status.input_overflow or status.input_underflow
+        discontinuity = discontinuity or status.output_overflow or status.output_underflow
+        try:
+            captured.put_nowait((bytes(indata), bytes(outdata), delay, discontinuity))
+            dropped = False
+        except Full:
+            dropped = True
+
+    try:
+        with sd.RawStream(samplerate=RATE, blocksize=FRAME, channels=1, dtype="int16",
+                          device=(args.input, args.output), latency="low", callback=duplex) as stream:
+            fallback_delay = sum(stream.latency)
+            while stream.active:
+                try:
+                    mic, speaker, delay, discontinuity = captured.get(timeout=0.5)
+                except Empty:
+                    continue
+                if discontinuity:
+                    canceller.reset()
+                # Some host APIs don't provide usable ADC/DAC timestamps.
+                if not 0 < delay <= 0.5:
+                    delay = fallback_delay
+                canceller.stream_delay_ms = round(delay * 1000) if 0 < delay <= 0.5 else 0
+                clean = canceller.process(np.frombuffer(mic, dtype="<i2"),
+                                          np.frombuffer(speaker, dtype="<i2"))
+                yield clean.tobytes(), discontinuity
+    except sd.PortAudioError as exc:
+        raise SystemExit(f"Could not open the microphone and speaker together at 16 kHz: {exc}\n"
+                         "Use --devices to select a pair under the same audio host API, "
+                         "or use --no-aec with headphones.") from exc
+    raise SystemExit("The microphone and speaker stream stopped.")
+
+
+def listen(args, api):
+    import numpy as np
     import webrtcvad
     tone_model = None
     if args.tone:
@@ -134,7 +190,8 @@ def listen(args, api):
         tone_model = pipeline("audio-classification", model="superb/wav2vec2-base-superb-er", device=-1)
     from rkp_room import Room
     room = Room()
-    player = Playback()
+    output_rate = OUTPUT_RATE if args.no_aec else RATE
+    player = Playback(output_rate)
     turns, replies = Queue(), Queue()
 
     def process():
@@ -152,7 +209,6 @@ def listen(args, api):
                 print(f"\nYou: {words}", flush=True)
                 cue = None
                 if tone_model is not None and lang in {"en-IN", "en-US", "en-GB", "en"}:
-                    import numpy as np
                     samples = np.frombuffer(pcm, dtype="<i2").astype("float32") / 32768.0
                     try:
                         guess = tone_model(samples[:RATE * 8], top_k=1)[0]
@@ -190,7 +246,7 @@ def listen(args, api):
                 continue
             try:
                 first = True
-                with closing(api.speak(reply, language, delivery)) as chunks:
+                with closing(api.speak(reply, language, delivery, sample_rate=output_rate)) as chunks:
                     for chunk in chunks:
                         if not chunk:
                             continue
@@ -217,18 +273,21 @@ def listen(args, api):
     onset = deque(maxlen=5)
     frames = None
     silence = 0
-    print("RKP | Team Genesis. Listening. Use headphones. Press Ctrl+C to exit.", flush=True)
+    mode = "Use headphones." if args.no_aec else "Echo cancellation enabled."
+    print(f"RKP | Team Genesis. Listening. {mode} Press Ctrl+C to exit.", flush=True)
     try:
-        with (sd.RawInputStream(samplerate=RATE, blocksize=FRAME, channels=1,
-                                dtype="int16", device=args.input) as mic,
-              sd.RawOutputStream(samplerate=OUTPUT_RATE, blocksize=480, channels=1,
-                                 dtype="int16", device=args.output, callback=player.render)):
-            while True:
-                data, overflow = mic.read(FRAME)
-                if overflow:
-                    print("Mic overflow; a frame may be missing.", flush=True)
-                frame = bytes(data)
+        with closing(microphone_frames(args, player)) as mic:
+            for frame, discontinuity in mic:
+                if discontinuity:
+                    print("Audio stream dropped a frame.", flush=True)
+                    if frames is None:
+                        preroll.clear()
+                        onset.clear()
                 voiced = vad.is_speech(frame, RATE)
+                if voiced and not args.no_aec:
+                    # AEC adds low-level comfort noise that can trip the voice detector.
+                    samples = np.frombuffer(frame, dtype="<i2")
+                    voiced = np.mean(np.square(samples, dtype=np.float32)) >= 64**2
                 if frames is None:
                     preroll.append(frame)
                     onset.append(voiced)
@@ -267,6 +326,7 @@ def main():
     p.add_argument("--devices", action="store_true", help="display audio device IDs")
     p.add_argument("--input", type=int, help="PortAudio microphone device ID")
     p.add_argument("--output", type=int, help="PortAudio speaker device ID")
+    p.add_argument("--no-aec", action="store_true", help="disable echo cancellation (use headphones)")
     p.add_argument("--pause-ms", type=int, default=900, help="silence to end a turn (200-2500)")
     p.add_argument("--tone", action="store_true", help="use optional acoustic classifier on English turns")
     speakers = ("shubh aditya rahul rohan amit dev ratan varun manan sumit kabir aayan ashutosh "

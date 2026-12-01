@@ -25,7 +25,7 @@ RKP is a humanoid robot developed by Team Genesis at VIT Chennai. Its first work
 | --- | --- |
 | You switch languages | RKP replies in English by default. Start speaking in Hindi and it replies in Hindi. Switch back to English and it follows. |
 | You change your mind mid-task | Say “Add batteries and tape to the demo list,” then “Actually, remove the tape.” The dialogue model interprets the correction using conversation context. You can also ask it to undo the last change. |
-| You interrupt a long reply | Start speaking while RKP is answering and it can stop playback to hear your next turn. Use headphones for the laptop demo. With open speakers, the microphone can pick up RKP’s own voice and trigger a false interruption. |
+| You interrupt a long reply | Start speaking while RKP is answering and it can stop playback to hear your next turn. Acoustic echo cancellation uses the speaker audio as a reference so RKP can hear you over its own voice. |
 | A familiar person walks up | The webcam can recognise an enrolled face. When the speaker match is clear, RKP can address that person by name. |
 | Someone new walks up alone | RKP can greet the visitor, ask their name, and offer to remember them. After confirmation, it saves a face profile locally for future visits. |
 | Two or more people are in frame | RKP compares visible mouth movement with microphone activity to estimate who spoke. This is experimental. When the match is uncertain, it should answer without using a name. |
@@ -38,6 +38,7 @@ RKP can vary its delivery to sound warmer, calmer, or more upbeat. Treat this as
 | --- | --- |
 | Python 3.11 | Runs the combined speech and vision application |
 | Sarvam AI | Cloud speech-to-text, conversational responses, and text-to-speech |
+| WebRTC AEC3 | Reduces the robot’s playback in the mic signal before voice detection and transcription |
 | WebRTC VAD | Detects speech and silence to decide when a turn has ended |
 | OpenCV with YuNet and SFace | Detects faces and matches them against locally enrolled profiles |
 | SQLite | Stores face profiles and the project notebook locally |
@@ -101,7 +102,8 @@ All speech and vision application files and face models live in [`rkp_vision_and
 
 - **Python 3.11 cannot be found.** Run `py -0p` to list installed versions. If 3.11 is missing, install Python 3.11 and reopen PowerShell.
 - **RKP cuts you off during a pause.** Try a longer silence threshold with `.\.venv\Scripts\python.exe genesis.py --pause-ms 1200`. A longer threshold also makes RKP wait longer before replying.
-- **RKP hears its own voice.** Use headphones to test interruptions. Reliable open-speaker operation on the robot still needs acoustic echo cancellation and testing with the actual microphone and speaker placement.
+- **RKP hears its own voice.** Check that startup says `Echo cancellation enabled.` Ask for a long reply and stay quiet to check for false interruptions, then say “Wait, add batteries” during another reply and check that RKP hears the whole phrase. If playback still triggers interruptions, lower the speaker volume and angle the mic away from the speaker.
+- **The microphone and speaker cannot open together.** Echo cancellation uses a shared 16 kHz stream. Run `--devices` and choose input and output devices under the same audio host API. The default Windows MME devices are a good starting point. With headphones, use `--no-aec` to open separate input and output streams.
 - **A face is recognised but the speaker is unconfirmed.** Recognition answers “Who is visible?” Speaker estimation answers “Who spoke?” Test with one face in good light, then add a second person and take turns speaking.
 - **You want to isolate a speech issue.** Run `.\.venv\Scripts\python.exe genesis.py --text` to test dialogue without the microphone or camera. Use `--devices` to list audio devices.
 
@@ -112,6 +114,7 @@ All speech and vision application files and face models live in [`rkp_vision_and
 .\Run_RKP.cmd --devices               # List audio input and output devices
 .\Run_RKP.cmd --input 1 --output 3    # Select device IDs from the device list
 .\Run_RKP.cmd --pause-ms 1200          # Allow longer pauses before replying
+.\Run_RKP.cmd --no-aec                 # Disable echo cancellation when using headphones
 .\Run_RKP.cmd --show                   # Display the saved local notebook
 ```
 
@@ -123,7 +126,7 @@ Face matching runs locally. This repository excludes local face embeddings (`*.n
 
 ## Next milestones
 
-- Add and test acoustic echo cancellation with the robot’s own speakers.
+- Test acoustic echo cancellation with the robot’s own speakers and microphone on Jetson Orin.
 - Add full-body detection and tracking so RKP can keep track of a person who turns away from the camera.
 - Integrate depth for following distance and LiDAR for obstacle detection.
 - Validate the combined build on Jetson Orin, then integrate motion control and ROS 2 navigation.
