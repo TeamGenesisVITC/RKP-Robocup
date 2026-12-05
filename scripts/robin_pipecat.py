@@ -81,6 +81,7 @@ from robin_harness import (
     merge_split_tool_call_messages,
 )
 from robin_people import PeopleStore, PersonRecord
+from robin_search import SerperSearchClient, WEB_SEARCH_TOOL_SCHEMA
 import stream_core as SC
 try:  # sibling worker modules; optional until they land
     from robin_tts_engine import LocalTTSEngine
@@ -222,6 +223,7 @@ class SharedModels:
         )
 
         self.people = PeopleStore(str(ROOT / "logs" / "demo_hri_memory.db"))
+        self.search = SerperSearchClient()
         self.vision = None
         if VisionToolsRuntime is not None:
             try:
@@ -448,6 +450,12 @@ TOOL_SCHEMAS = [
         },
         required=["word", "phonetic"],
     ),
+    FunctionSchema(
+        name=WEB_SEARCH_TOOL_SCHEMA["function"]["name"],
+        description=WEB_SEARCH_TOOL_SCHEMA["function"]["description"],
+        properties=WEB_SEARCH_TOOL_SCHEMA["function"]["parameters"]["properties"],
+        required=WEB_SEARCH_TOOL_SCHEMA["function"]["parameters"]["required"],
+    ),
 ]
 
 
@@ -533,7 +541,9 @@ def register_tools(llm: OpenAILLMService, models: SharedModels, state: CallState
             args = dict(params.arguments or {})
             t0 = time.perf_counter()
             try:
-                if name == "enroll_user":
+                if name == "web_search":
+                    out = await asyncio.to_thread(models.search.search, str(args.get("query") or ""))
+                elif name == "enroll_user":
                     out = await asyncio.to_thread(
                         run_enroll_user,
                         models,
@@ -654,6 +664,7 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
     @aggregators.user().event_handler("on_user_turn_stopped")
     async def _on_user_stopped(_agg, strategy, message):
         logger.debug(f"user turn stopped by {type(strategy).__name__}")
+        models.search.new_turn()
         if message.content:
             state.last_user_text = message.content
             FEED.add("USER", message.content, **({"stt_ms": state.stt_ms} if state.stt_ms is not None else {}))

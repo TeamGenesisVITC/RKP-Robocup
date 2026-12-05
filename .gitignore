@@ -10,3 +10,5 @@ models/
 *.db
 *.db-journal
 .DS_Store
+
+.env
