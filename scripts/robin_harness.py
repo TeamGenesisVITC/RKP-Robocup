@@ -18,6 +18,9 @@ from typing import Callable
 log = logging.getLogger("robin.harness")
 
 IN_VIEW_PREFIX = "[In view:"
+# Replaces a stripped historical image so old visual answers read as observations of a past
+# frame, not of the live one (same idea as placeholder text for cleared tool results).
+STALE_FRAME_MARKER = "[earlier camera frame, no longer visible]"
 
 
 class VisionMode(str, Enum):
@@ -43,7 +46,7 @@ class HarnessConfig:
     vad_start_secs: float = 0.12
     vad_min_volume: float = 0.35
     speech_timeout_secs: float = 0.05
-    llm_temperature: float = 0.0
+    llm_temperature: float = 0.2
     llm_max_tokens: int = 120
     enable_thinking: bool = False
     tts_voice: str = "alan"
@@ -283,9 +286,10 @@ def inject_perception_into_messages(msgs: list[dict], snap: PerceptionSnapshot, 
                                     inject_identity: bool = True) -> int:
     """Mutate `msgs` so only the newest user message may carry an image (snap's frame).
 
-    Older user messages are flattened to text; assistant/system/tool messages are never
-    touched. Idempotent. Returns the number of image parts removed (a re-attached
-    identical frame is not counted). VisionMode.OFF strips every user image and attaches
+    Older user messages are flattened to text, and each one that loses an image is prefixed
+    with STALE_FRAME_MARKER so its Q&A is not read as describing the live frame (full history
+    is kept; no truncation). Assistant/system/tool messages are never touched. Idempotent.
+    Returns the number of image parts removed (a re-attached identical frame is not counted). VisionMode.OFF strips every user image and attaches
     none; inject_identity=False skips the "[In view: ...]" prefix.
     """
     newest = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].get("role") == "user"), None)
@@ -300,7 +304,7 @@ def inject_perception_into_messages(msgs: list[dict], snap: PerceptionSnapshot, 
             stripped += sum(1 for p in imgs if p.get("image_url", {}).get("url") != new_url)
         elif imgs:
             stripped += len(imgs)
-            m["content"] = _text_of(m["content"])
+            m["content"] = f"{STALE_FRAME_MARKER} {_text_of(m['content'])}".rstrip()
     if newest is None:
         return stripped
     m = msgs[newest]

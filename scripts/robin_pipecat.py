@@ -594,6 +594,7 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
             extra={
                 "extra_body": {
                     "chat_template_kwargs": {"enable_thinking": cfg.enable_thinking},
+                    "repeat_penalty": 1.12,
                     "cache_prompt": True,  # keep llama-server KV prefix hot
                     "id_slot": 0,
                 }

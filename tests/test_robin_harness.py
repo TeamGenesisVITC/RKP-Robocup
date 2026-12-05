@@ -13,6 +13,7 @@ from robin_harness import (  # noqa: E402
     VisionMode,
     PerceptionSnapshot,
     TurnPhase as P,
+    STALE_FRAME_MARKER,
     inject_perception_into_messages,
 )
 
@@ -158,8 +159,29 @@ def test_at_most_one_image_across_ten_turns():
         assert images(msgs) == 1
         assert msgs[-1]["content"][0]["image_url"]["url"] == f"data:image/jpeg;base64,FRAME{turn}"
         msgs.append({"role": "assistant", "content": f"answer {turn}"})
-    # older user turns flattened to text and keep their prefix exactly once
-    assert msgs[1]["content"] == "[In view: Abdur] question 0"
+    # older user turns flattened to text, marked stale once, and keep their prefix exactly once
+    assert msgs[1]["content"] == f"{STALE_FRAME_MARKER} [In view: Abdur] question 0"
+
+
+def test_stale_frames_marked_full_history_kept():
+    """Visual follow-ups ("what about now?"): every earlier frame-bearing turn is kept verbatim
+    but marked stale, text-only turns stay unmarked, and only the live frame is an image."""
+    msgs = []
+    for turn, (q, frame) in enumerate([("how many fingers?", "F4"), ("tell me a joke", None),
+                                       ("what about now?", "F4b"), ("what about now?", "F2")]):
+        msgs.append({"role": "user", "content": q})
+        inject_perception_into_messages(msgs, PerceptionSnapshot(frame_b64=frame))
+        msgs.append({"role": "assistant", "content": f"a{turn}"})
+    msgs.pop()
+    before = json.dumps(msgs)
+    assert inject_perception_into_messages(msgs, PerceptionSnapshot(frame_b64="F2")) == 0
+    assert json.dumps(msgs) == before  # idempotent: no double marker
+    assert len(msgs) == 7 and images(msgs) == 1
+    assert [m["content"] for m in msgs[:-1]] == [
+        f"{STALE_FRAME_MARKER} how many fingers?", "a0", "tell me a joke", "a1",
+        f"{STALE_FRAME_MARKER} what about now?", "a2"]
+    assert msgs[-1]["content"] == [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,F2"}},
+                                   {"type": "text", "text": "what about now?"}]
 
 
 def test_text_only_fallback_without_frame():
@@ -200,7 +222,7 @@ def test_never_touches_non_user_messages():
     assert inject_perception_into_messages(msgs, SNAP) == 1
     for i in (0, 2, 3, 5):
         assert msgs[i] == before[i]
-    assert msgs[1]["content"] == "q1"
+    assert msgs[1]["content"] == f"{STALE_FRAME_MARKER} q1"
     assert msgs[4]["content"][1]["text"] == "[In view: Abdur] q2"
 
 
@@ -218,7 +240,7 @@ def test_vision_off_strips_images_and_attaches_none():
                                          {"type": "text", "text": "q2"}]}]
     assert inject_perception_into_messages(msgs, SNAP, vision_mode=VisionMode.OFF) == 2
     assert images(msgs) == 0
-    assert msgs[0]["content"] == "q1"
+    assert msgs[0]["content"] == f"{STALE_FRAME_MARKER} q1"
     assert msgs[2]["content"] == "[In view: Abdur] q2"
     assert inject_perception_into_messages(msgs, SNAP, vision_mode="off") == 0  # idempotent, str ok
 
