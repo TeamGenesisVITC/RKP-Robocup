@@ -458,6 +458,106 @@ class VisionToolsRuntime:
             self._last_face_ts = 0.0
         return {"ok": ok, "name": pid, "multi_frame": avg is not None, "spelled": spelled}
 
+    def describe_appearance(self, frame: Optional[np.ndarray] = None) -> dict:
+        """One-shot VLM appearance summary for guest profiles. Never raises."""
+        t0 = time.perf_counter()
+        try:
+            if frame is None:
+                frame = self.request_frame(timeout=2.0)
+            if frame is None:
+                return {"ok": False, "error": "no_camera_frame"}
+            small = cv2.resize(frame, (480, 360), interpolation=cv2.INTER_AREA)
+            ok, jpg = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 76])
+            if not ok:
+                return {"ok": False, "error": "jpeg_encode_failed"}
+            b64 = base64.b64encode(jpg.tobytes()).decode("ascii")
+            payload = {
+                "messages": [
+                    {"role": "system", "content": 'Reply with ONE JSON object: {"appearance":"concise clothing/hair/glasses '
+                                                  'summary (max 12 words)","is_seated":true/false}. Describe the main person only.'},
+                    {"role": "user", "content": [
+                        {"type": "text", "text": "Describe the person's appearance."},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]},
+                ],
+                "max_tokens": 70, "temperature": 0.0, "cache_prompt": True,
+                "response_format": {"type": "json_object"},
+                "chat_template_kwargs": {"enable_thinking": False}, "stream": False,
+            }
+            req = urllib.request.Request(self.llm_url + "/v1/chat/completions", data=json.dumps(payload).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.load(resp)
+            parsed = json.loads(data["choices"][0]["message"].get("content") or "{}")
+            appearance = " ".join(str(parsed.get("appearance") or "").split()[:12])
+            seated = parsed.get("is_seated")
+            is_seated = seated if isinstance(seated, bool) else str(seated).strip().lower() == "true"
+            return {"ok": True, "appearance": appearance, "is_seated": is_seated,
+                    "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+
+    def enroll_person_profile(self, person_id: str, name: str, favorite_drink: Optional[str] = None, *,
+                              capture_appearance: bool = True) -> dict:
+        """Enroll a face under an explicit person_id/name, save the drink, and (optionally) a VLM appearance note.
+        Face enrollment never fails because of the VLM."""
+        person_id, name = _clean_name(person_id), _clean_name(name)
+        favorite_drink = str(favorite_drink or "").strip() or None
+        if not name or name.lower() in PLACEHOLDER_NAMES:
+            return {"ok": False, "error": "need_name"}
+        person_id = person_id or name
+
+        snap = self.memory.snapshot()
+        act = snap.active or (snap.people[0] if snap.people else None)
+        if act is None and self.request_frame(timeout=2.5) is not None:
+            deadline = time.time() + 1.5
+            while time.time() < deadline and act is None:
+                time.sleep(0.2)
+                snap = self.memory.snapshot()
+                act = snap.active or (snap.people[0] if snap.people else None)
+        if act is None:
+            return {"ok": False, "error": "no_face_in_view"}
+        known = getattr(act, "name", None)
+        if known and known.lower() not in (name.lower(), person_id.lower()):
+            return {"ok": False, "error": "face_already_known", "known_as": known}
+
+        tid = getattr(act, "track_id", None)
+        emb = self.face_smoother.averaged_embedding(tid) if tid is not None else None   # up to 3 smoothed frames
+        multi = emb is not None
+        if emb is None:                                     # sample the live track over ~5 Face ID ticks
+            samples, last = [], None
+            deadline = time.time() + 5 * FACE_PERIOD_S + 0.1
+            while len(samples) < 5:
+                tr = next((p for p in self.memory.snapshot().people if getattr(p, "track_id", None) == tid), None)
+                e = getattr(tr, "embedding", None) if tr is not None else None
+                if e is not None and e is not last:
+                    samples.append(np.asarray(e, np.float32).reshape(-1))
+                    last = e
+                if time.time() >= deadline:
+                    break
+                time.sleep(FACE_PERIOD_S)
+            if not samples and getattr(act, "embedding", None) is not None:
+                samples = [np.asarray(act.embedding, np.float32).reshape(-1)]
+            if samples:
+                m = np.mean(np.stack(samples), axis=0)
+                n = float(np.linalg.norm(m))
+                emb, multi = (m / n if n > 1e-6 else m), len(samples) > 1
+        if emb is None:
+            return {"ok": False, "error": "no_face_embedding"}
+
+        self.face_db.enroll(person_id, emb, name)
+        self.memory.upsert_guest(name, drink=favorite_drink)
+        self.face_smoother.clear()
+        self._last_face_ts = 0.0
+
+        appearance, is_seated = "", None
+        if capture_appearance:
+            d = self.describe_appearance(self.request_frame(timeout=2.0))
+            if d.get("ok"):
+                appearance, is_seated = d.get("appearance", ""), d.get("is_seated")
+        return {"ok": True, "person_id": person_id, "name": name, "favorite_drink": favorite_drink,
+                "appearance": appearance, "is_seated": is_seated,
+                "face_embedding_ref": f"vec_{person_id}", "multi_frame": multi}
+
     def scan_scene(self, question: str = "") -> dict:
         with self._lock:
             if self.scanning:

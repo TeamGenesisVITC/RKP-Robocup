@@ -79,6 +79,8 @@ from robin_harness import (
     PerceptionSnapshot,
     inject_perception_into_messages,
 )
+from robin_people import PeopleStore, PersonRecord
+import stream_core as SC
 try:  # sibling worker modules; optional until they land
     from robin_tts_engine import LocalTTSEngine
 except Exception as _e:  # noqa: BLE001
@@ -101,9 +103,9 @@ SYSTEM_PROMPT = (
     "You are RKP, a helpful, sharp voice assistant sharing the room with the user. "
     "Talk like a real person in one or two short spoken sentences — plain English only, no markdown, emojis, or customer-service filler. "
     "Each user message includes a live camera frame so you can see what is around you if relevant; "
-    "ignore the camera frame for general knowledge questions (recipes, facts, advice, chat) and answer them directly and helpfully. "
+    "never announce that you see someone in the frame, and ignore the frame for general knowledge questions (recipes, facts, pronunciation, chat). "
     "When asked about what you see, only mention things actually in the frame. "
-    "Use your memory tools when someone introduces themselves or shares a preference."
+    "To enroll a face, save a preference, or store a pronunciation, you MUST call the tool immediately with no preamble — never claim you enrolled or saved anything without calling the tool first."
 )
 
 class TranscriptFeed:
@@ -218,13 +220,14 @@ class SharedModels:
             tts_trim_silence=bool(getattr(self.tts, "trim_silence", True)),
         )
 
+        self.people = PeopleStore(str(ROOT / "logs" / "demo_hri_memory.db"))
         self.vision = None
         if VisionToolsRuntime is not None:
             try:
                 self.vision = VisionToolsRuntime(llm_url)
             except Exception:  # noqa: BLE001
                 logger.exception("VisionToolsRuntime failed; camera/tools disabled")
-        logger.info(f"Models ready (TTS {self.tts.voice_name} @ {self.tts_rate} Hz)")
+        logger.info(f"Models ready (TTS {self.tts.voice_name} @ {self.tts_rate} Hz, people={len(self.people.all())})")
 
 
 class CallState:
@@ -240,11 +243,12 @@ class CallState:
 
 
 class VisionContextInjector(FrameProcessor):
-    """Harness-level always-on vision: O(1) perception snapshot + controllable context injection."""
+    """Harness-level always-on vision + dynamic PeopleStore world-model injection."""
 
-    def __init__(self, vision, state: CallState, config: HarnessConfig, **kwargs):
+    def __init__(self, vision, people: PeopleStore, state: CallState, config: HarnessConfig, **kwargs):
         super().__init__(**kwargs)
         self._vision = vision
+        self._people = people
         self._state = state
         self._config = config
 
@@ -266,12 +270,27 @@ class VisionContextInjector(FrameProcessor):
                 )
             else:
                 snap = PerceptionSnapshot()
+            msgs = frame.context.get_messages()
             inject_perception_into_messages(
-                frame.context.get_messages(),
+                msgs,
                 snap,
                 vision_mode=self._config.vision_mode,
                 inject_identity=self._config.inject_identity,
             )
+            # Dynamic world-model injection: keep the compact `people` table fresh on every turn
+            world_ctx = self._people.format_world_context(in_view_names=snap.recognised_names)
+            if world_ctx and msgs and msgs[-1].get("role") == "user":
+                c = msgs[-1].get("content")
+                tag = f"[{world_ctx}] "
+                if isinstance(c, str) and not c.startswith(tag):
+                    msgs[-1]["content"] = tag + c
+                elif isinstance(c, list):
+                    for part in c:
+                        if isinstance(part, dict) and part.get("type") == "text":
+                            t = part.get("text") or ""
+                            if not t.startswith(tag):
+                                part["text"] = tag + t
+                            break
             inject_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             self._state.harness.on_perception_injected(snap, inject_ms)
         await self.push_frame(frame, direction)
@@ -294,7 +313,8 @@ class LiveTranscriptTap(FrameProcessor):
             else:
                 FEED.append(st.rkp_line, frame.text)
         elif isinstance(frame, InterruptionFrame):
-            st.harness.on_interrupt()
+            if st.harness.phase.value in ("thinking", "speaking"):
+                st.harness.on_interrupt()
         await self.push_frame(frame, direction)
 
 
@@ -387,12 +407,18 @@ class LocalTTSService(TTSService):
             await self.stop_ttfb_metrics()
 
 
-# ---------------------------------------------------------------- tools
+# ---------------------------------------------------------------- tools (coarse intent-level skills)
 TOOL_SCHEMAS = [
     FunctionSchema(
-        name="enroll_face",
-        description="Learn the face currently in front of the camera under the person's name when they introduce themselves or ask to be remembered. Use the spelled name if spelled out.",
-        properties={"name": {"type": "string", "description": "The person's first name."}},
+        name="enroll_user",
+        description=(
+            "Coarse multi-modal enrollment skill: captures multi-frame face biometrics, extracts a short visual appearance summary, "
+            "and commits a structured person profile into the shared people database. Call once the user gives their name (and optional favorite drink)."
+        ),
+        properties={
+            "name": {"type": "string", "description": "The person's name (use spelled letters if spelled out)."},
+            "favorite_drink": {"type": "string", "description": "Optional favorite drink if mentioned."},
+        },
         required=["name"],
     ),
     FunctionSchema(
@@ -417,25 +443,94 @@ TOOL_SCHEMAS = [
 ]
 
 
-def register_tools(llm: OpenAILLMService, vision, state: CallState) -> None:
+def run_enroll_user(
+    models: SharedModels,
+    name: str,
+    favorite_drink: str | None = None,
+    *,
+    transcript: str = "",
+) -> dict[str, Any]:
+    """Standalone coarse `enroll_user` skill shared by both Agentic (LLM) and Direct (/skills/enroll_user) callers."""
+    if models.vision is None:
+        return {"status": "FAILED", "reason": "vision_unavailable"}
+    spelled = SC.decode_spelled_name(transcript) if transcript else None
+    clean_name = " ".join(str(name or "").strip().split())
+    if spelled:
+        clean_name = spelled
+    if not clean_name:
+        return {"status": "FAILED", "reason": "need_name"}
+    if transcript:
+        hay = (transcript + " " + (spelled or "")).lower()
+        tokens = [t for t in clean_name.lower().split() if len(t) >= 2]
+        if tokens and not any(t in hay for t in tokens):
+            return {"status": "FAILED", "reason": "name_not_in_transcript"}
+
+    existing = models.people.find_by_name(clean_name)
+    person_id = existing.person_id if existing else models.people.next_person_id()
+    drink = (" ".join(str(favorite_drink).strip().split()) or None) if favorite_drink else (existing.favorite_drink if existing else None)
+
+    out = models.vision.enroll_person_profile(
+        person_id, clean_name, favorite_drink=drink, capture_appearance=True
+    )
+    if not out.get("ok"):
+        return {"status": "FAILED", "reason": str(out.get("error") or "no_clear_face")}
+
+    rec = PersonRecord(
+        person_id=person_id,
+        name=str(out.get("name") or clean_name),
+        favorite_drink=drink,
+        appearance=str(out.get("appearance") or (existing.appearance if existing else "")),
+        face_embedding_ref=str(out.get("face_embedding_ref") or f"vec_{person_id}"),
+        reid_embedding_ref=existing.reid_embedding_ref if existing else "",
+        last_seen_room=existing.last_seen_room if existing else "current",
+        is_seated=bool(out.get("is_seated")) if out.get("is_seated") is not None else False,
+    )
+    models.people.upsert(rec)
+    return {
+        "status": "SUCCESS",
+        "person_id": rec.person_id,
+        "name": rec.name,
+        "favorite_drink": rec.favorite_drink,
+        "appearance": rec.appearance,
+        "is_seated": rec.is_seated,
+    }
+
+
+def register_tools(llm: OpenAILLMService, models: SharedModels, state: CallState) -> None:
+    vision = models.vision
+
     def make_handler(name: str):
         async def handler(params: FunctionCallParams):
             args = dict(params.arguments or {})
             t0 = time.perf_counter()
             try:
-                fn = getattr(vision, name)
-                if name == "enroll_face":
-                    out = await asyncio.to_thread(fn, args.get("name", ""), state.last_user_text)
+                if name == "enroll_user":
+                    out = await asyncio.to_thread(
+                        run_enroll_user,
+                        models,
+                        args.get("name", ""),
+                        args.get("favorite_drink"),
+                        transcript=state.last_user_text,
+                    )
                 elif name == "remember_preference":
                     out = await asyncio.to_thread(
-                        fn, args.get("name", ""), args.get("drink", ""), args.get("note", "")
+                        vision.remember_preference,
+                        args.get("name", ""),
+                        args.get("drink", ""),
+                        args.get("note", ""),
                     )
+                    # Mirror favorite_drink into structured PeopleStore if person exists
+                    rec = models.people.find_by_name(args.get("name", ""))
+                    if rec is not None and args.get("drink"):
+                        rec.favorite_drink = str(args["drink"]).strip()
+                        models.people.upsert(rec)
                 else:
+                    fn = getattr(vision, name)
                     out = await asyncio.to_thread(fn, **args)
                 result = out if isinstance(out, dict) else {"result": out}
             except Exception as e:  # noqa: BLE001
                 logger.exception(f"tool {name} failed")
-                result = {"error": str(e)}
+                result = {"status": "FAILED", "reason": str(e)}
             ms = round((time.perf_counter() - t0) * 1000)
             FEED.add("TOOL", f"{name}({', '.join(f'{k}={v}' for k, v in args.items())})", ms=ms, tool=name)
             await params.result_callback(result)
@@ -482,7 +577,7 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
         ),
     )
     if vision is not None and cfg.tools_enabled:
-        register_tools(llm, vision, state)
+        register_tools(llm, models, state)
         context = LLMContext(tools=ToolsSchema(standard_tools=TOOL_SCHEMAS))
     else:
         context = LLMContext()
@@ -505,7 +600,7 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
             transport.input(),
             stt,
             aggregators.user(),
-            VisionContextInjector(vision, state, cfg),
+            VisionContextInjector(vision, models.people, state, cfg),
             llm,
             LiveTranscriptTap(state),
             tts,
@@ -668,10 +763,30 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         FEED.add("TOOL", "scan_scene() [button]", ms=ms, tool="scan_scene")
         return out if isinstance(out, dict) else {"result": out}
 
+    @app.post("/skills/enroll_user")
+    async def skill_enroll_user(request: Request):
+        body = await request.json()
+        t0 = time.perf_counter()
+        out = await asyncio.to_thread(
+            run_enroll_user,
+            models,
+            str(body.get("name") or ""),
+            body.get("favorite_drink"),
+            transcript=str(body.get("transcript") or ""),
+        )
+        ms = round((time.perf_counter() - t0) * 1000)
+        FEED.add("TOOL", f"enroll_user(name={body.get('name', '')}) [skill]", ms=ms, tool="enroll_user")
+        return JSONResponse(out, status_code=200 if out.get("status") == "SUCCESS" else 400)
+
+    @app.get("/people")
+    async def get_people():
+        return {"people": [r.to_dict() for r in models.people.all()]}
+
     @app.post("/reset")
     async def reset():
         if vision is not None:
             vision.reset()
+        models.people.reset()
         for ctx in list(contexts.values()):
             ctx.set_messages([])
         for hsm in list(harnesses.values()):
@@ -756,6 +871,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             "voice": models.tts.voice_name,
             "config": models.config.to_dict(),
             "harness": active_hsm.snapshot_dict(),
+            "people_profiles": [r.to_dict() for r in models.people.all()],
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -944,6 +1060,15 @@ $("reset").onclick = async () => {
 
 // ---------------- state + transcript
 function guestNames(s) {
+  const p = s.people_profiles || [];
+  if (Array.isArray(p) && p.length) {
+    return p.map((x) => {
+      const bits = [x.name || x.person_id];
+      if (x.favorite_drink) bits.push(x.favorite_drink);
+      if (x.appearance) bits.push(x.appearance);
+      return bits.join(" \u00b7 ");
+    });
+  }
   const g = s.guests || s.faces || s.enrolled || s.known_faces || [];
   const list = Array.isArray(g) ? g : Object.keys(g);
   return list.map((x) => (typeof x === "string" ? x : (x.name || JSON.stringify(x))));
