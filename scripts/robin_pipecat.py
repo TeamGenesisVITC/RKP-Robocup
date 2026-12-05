@@ -8,8 +8,12 @@ Pipeline per WebRTC call:
 Turn-taking: Pipecat's default stop strategy is Smart Turn v3, which kept
 returning INCOMPLETE and fell through to its 3 s timeout (+2 s) on every turn.
 We replace it with SpeechTimeoutUserTurnStopStrategy: the turn ends
-``VAD stop_secs (0.48 s) + max(user_speech_timeout 0.10 s, Parakeet decode)``
-after the user goes quiet, i.e. ~0.6 s instead of ~5 s.
+``vad_stop_secs + max(speech_timeout_secs, Parakeet decode)`` after the user
+goes quiet (both live-tunable via HarnessConfig / POST /config).
+
+Transcript: final USER / RKP lines come from the stock aggregator events
+(``on_user_turn_stopped`` / ``on_assistant_turn_stopped``; Pipecat 1.17 has no
+TranscriptProcessor). LiveTranscriptTap only streams LLM tokens to /events.
 
 Usage:
     python scripts/robin_pipecat.py --host 127.0.0.1 --port 8095 --llm-url http://127.0.0.1:8082
@@ -45,7 +49,6 @@ from pipecat.frames.frames import (
     Frame,
     InterruptionFrame,
     LLMContextFrame,
-    LLMFullResponseEndFrame,
     LLMTextFrame,
     TranscriptionFrame,
 )
@@ -92,10 +95,6 @@ STT_DIR = ROOT / "models" / "stt" / "parakeet-tdt-0.6b-v2-int8"
 PIPER_ONNX = ROOT / "models" / "piper" / "en_GB-northern_english_male-medium.onnx"
 STT_RATE = 16000
 ICE_SERVERS = ["stun:stun.l.google.com:19302"]
-
-# Turn-taking knobs (see module docstring).
-VAD_PARAMS = VADParams(stop_secs=0.45, start_secs=0.12, min_volume=0.35)
-USER_SPEECH_TIMEOUT = 0.05
 STT_TTFS_P99 = 0.35  # < stop_secs, so the STT safety-net wait collapses to 0
 
 SYSTEM_PROMPT = (
@@ -107,51 +106,60 @@ SYSTEM_PROMPT = (
     "Use your memory tools when someone introduces themselves or shares a preference."
 )
 
-TRANSCRIPT: deque[dict[str, Any]] = deque(maxlen=25)
-_TRANSCRIPT_SEQ = 0
-_TRANSCRIPT_LISTENERS: set[asyncio.Queue] = set()
+class TranscriptFeed:
+    """Last 25 UI transcript lines + wake-ups for /events SSE listeners."""
+
+    def __init__(self, maxlen: int = 25) -> None:
+        self.lines: deque[dict[str, Any]] = deque(maxlen=maxlen)
+        self.listeners: set[asyncio.Queue] = set()
+        self._seq = 0
+
+    def notify(self) -> None:
+        for q in list(self.listeners):
+            try:
+                q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+
+    def add(self, role: str, text: str, *, streaming: bool = False, **extra: Any) -> dict[str, Any]:
+        self._seq += 1
+        entry = {"id": self._seq, "role": role, "text": text, "streaming": streaming,
+                 "t": round(time.time() * 1000), **extra}
+        self.lines.append(entry)
+        self.notify()
+        if not streaming:
+            self._log(entry, extra)
+        return entry
+
+    def append(self, entry: dict[str, Any], token: str) -> None:
+        entry["text"] += token
+        self.notify()
+
+    def finish(self, entry: dict[str, Any], text: str | None = None, **extra: Any) -> None:
+        entry["text"] = (text or entry["text"]).strip()
+        entry["streaming"] = False
+        entry.update(extra)
+        self.notify()
+        self._log(entry, extra)
+
+    def clear(self) -> None:
+        self.lines.clear()
+        self.notify()
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        return list(self.lines)
+
+    @staticmethod
+    def _log(entry: dict[str, Any], extra: dict[str, Any]) -> None:
+        timing = " ".join(f"{k}={v}" for k, v in extra.items())
+        logger.info(f"{entry['role']}: {entry['text']}" + (f"  [{timing}]" if timing else ""))
 
 
-def _notify_transcript() -> None:
-    for q in list(_TRANSCRIPT_LISTENERS):
-        try:
-            q.put_nowait(None)
-        except asyncio.QueueFull:
-            pass
+FEED = TranscriptFeed()
 
 
-def log_line(role: str, text: str, **extra: Any) -> dict[str, Any]:
-    global _TRANSCRIPT_SEQ
-    _TRANSCRIPT_SEQ += 1
-    entry = {"id": _TRANSCRIPT_SEQ, "role": role, "text": text, "streaming": False, "t": round(time.time() * 1000), **extra}
-    TRANSCRIPT.append(entry)
-    _notify_transcript()
-    timing = " ".join(f"{k}={v}" for k, v in extra.items())
-    logger.info(f"{role}: {text}" + (f"  [{timing}]" if timing else ""))
-    return entry
-
-
-def start_stream_line(role: str, first_token: str) -> dict[str, Any]:
-    global _TRANSCRIPT_SEQ
-    _TRANSCRIPT_SEQ += 1
-    entry = {"id": _TRANSCRIPT_SEQ, "role": role, "text": first_token, "streaming": True, "t": round(time.time() * 1000)}
-    TRANSCRIPT.append(entry)
-    _notify_transcript()
-    return entry
-
-
-def append_stream_token(entry: dict[str, Any], token: str) -> None:
-    entry["text"] += token
-    _notify_transcript()
-
-
-def finish_stream_line(entry: dict[str, Any], **extra: Any) -> None:
-    entry["text"] = entry["text"].strip()
-    entry["streaming"] = False
-    entry.update(extra)
-    _notify_transcript()
-    timing = " ".join(f"{k}={v}" for k, v in extra.items())
-    logger.info(f"{entry['role']}: {entry['text']}" + (f"  [{timing}]" if timing else ""))
+def vad_params(cfg: HarnessConfig) -> VADParams:
+    return VADParams(stop_secs=cfg.vad_stop_secs, start_secs=cfg.vad_start_secs, min_volume=cfg.vad_min_volume)
 
 
 # ---------------------------------------------------------------- shared models
@@ -225,7 +233,9 @@ class CallState:
     def __init__(self) -> None:
         self.user_done_at: float | None = None
         self.first_audio_ms: int | None = None
-        self.last_rkp_entry: dict[str, Any] | None = None
+        self.stt_ms: int | None = None
+        self.rkp_line: dict[str, Any] | None = None  # RKP line currently streaming
+        self.last_user_text: str = ""  # whole user turn; enroll_face checks names against it
         self.harness = HarnessStateMachine()
 
 
@@ -268,33 +278,23 @@ class VisionContextInjector(FrameProcessor):
 
 
 class LiveTranscriptTap(FrameProcessor):
-    """Taps LLMTextFrames right after the LLM to stream RKP's reply live to the UI."""
+    """Streams LLM tokens into the live RKP line (stock aggregator events close it)."""
 
     def __init__(self, state: CallState, **kwargs):
         super().__init__(**kwargs)
         self._state = state
-        self._current: dict[str, Any] | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        st = self._state
         if isinstance(frame, LLMTextFrame) and frame.text:
-            self._state.harness.on_llm_first_token()
-            if self._current is None:
-                self._current = start_stream_line("RKP", frame.text)
-                self._state.last_rkp_entry = self._current
+            st.harness.on_llm_first_token()
+            if st.rkp_line is None:
+                st.rkp_line = FEED.add("RKP", frame.text, streaming=True)
             else:
-                append_stream_token(self._current, frame.text)
-        elif isinstance(frame, LLMFullResponseEndFrame):
-            if self._current is not None:
-                extra = {"first_audio_ms": self._state.first_audio_ms} if self._state.first_audio_ms is not None else {}
-                finish_stream_line(self._current, **extra)
-                self._current = None
+                FEED.append(st.rkp_line, frame.text)
         elif isinstance(frame, InterruptionFrame):
-            self._state.harness.on_interrupt()
-            if self._current is not None:
-                extra = {"first_audio_ms": self._state.first_audio_ms} if self._state.first_audio_ms is not None else {}
-                finish_stream_line(self._current, **extra)
-                self._current = None
+            st.harness.on_interrupt()
         await self.push_frame(frame, direction)
 
 
@@ -332,11 +332,11 @@ class ParakeetSTTService(SegmentedSTTService):
             yield ErrorFrame(error=f"STT error: {e}")
             return
         if text:
-            stt_ms = round((time.perf_counter() - t0) * 1000)
-            self._state.user_done_at = time.perf_counter()
-            self._state.first_audio_ms = None
-            self._state.harness.on_stt_complete(stt_ms)
-            log_line("USER", text, stt_ms=stt_ms)
+            st = self._state
+            st.stt_ms = round((time.perf_counter() - t0) * 1000)
+            st.user_done_at = time.perf_counter()
+            st.first_audio_ms = None
+            st.harness.on_stt_complete(st.stt_ms)
             # finalized=True short-circuits the stop strategy's STT safety net.
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), finalized=True)
 
@@ -417,14 +417,16 @@ TOOL_SCHEMAS = [
 ]
 
 
-def register_tools(llm: OpenAILLMService, vision) -> None:
+def register_tools(llm: OpenAILLMService, vision, state: CallState) -> None:
     def make_handler(name: str):
         async def handler(params: FunctionCallParams):
             args = dict(params.arguments or {})
             t0 = time.perf_counter()
             try:
                 fn = getattr(vision, name)
-                if name == "remember_preference":
+                if name == "enroll_face":
+                    out = await asyncio.to_thread(fn, args.get("name", ""), state.last_user_text)
+                elif name == "remember_preference":
                     out = await asyncio.to_thread(
                         fn, args.get("name", ""), args.get("drink", ""), args.get("note", "")
                     )
@@ -435,7 +437,7 @@ def register_tools(llm: OpenAILLMService, vision) -> None:
                 logger.exception(f"tool {name} failed")
                 result = {"error": str(e)}
             ms = round((time.perf_counter() - t0) * 1000)
-            log_line("TOOL", f"{name}({', '.join(f'{k}={v}' for k, v in args.items())})", ms=ms, tool=name)
+            FEED.add("TOOL", f"{name}({', '.join(f'{k}={v}' for k, v in args.items())})", ms=ms, tool=name)
             await params.result_callback(result)
 
         return handler
@@ -480,18 +482,12 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
         ),
     )
     if vision is not None and cfg.tools_enabled:
-        register_tools(llm, vision)
+        register_tools(llm, vision, state)
         context = LLMContext(tools=ToolsSchema(standard_tools=TOOL_SCHEMAS))
     else:
         context = LLMContext()
     tts = LocalTTSService(models, state)
-    vad = SileroVADAnalyzer(
-        params=VADParams(
-            stop_secs=cfg.vad_stop_secs,
-            start_secs=cfg.vad_start_secs,
-            min_volume=cfg.vad_min_volume,
-        )
-    )
+    vad = SileroVADAnalyzer(params=vad_params(cfg))
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -504,16 +500,14 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
             user_turn_stop_timeout=1.5,
         ),
     )
-    vision_inj = VisionContextInjector(vision, state, cfg)
-    tap = LiveTranscriptTap(state)
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
             aggregators.user(),
-            vision_inj,
+            VisionContextInjector(vision, state, cfg),
             llm,
-            tap,
+            LiveTranscriptTap(state),
             tts,
             transport.output(),
             aggregators.assistant(),
@@ -533,15 +527,22 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
         state.harness.on_user_speech_start()
 
     @aggregators.user().event_handler("on_user_turn_stopped")
-    async def _on_user_stopped(_agg, strategy, _message):
+    async def _on_user_stopped(_agg, strategy, message):
         logger.debug(f"user turn stopped by {type(strategy).__name__}")
+        if message.content:
+            state.last_user_text = message.content
+            FEED.add("USER", message.content, **({"stt_ms": state.stt_ms} if state.stt_ms is not None else {}))
 
     @aggregators.assistant().event_handler("on_assistant_turn_stopped")
     async def _on_assistant_stopped(_agg, message):
-        entry = state.last_rkp_entry
-        if entry is not None and state.first_audio_ms is not None and entry.get("first_audio_ms") is None:
-            entry["first_audio_ms"] = state.first_audio_ms
-            _notify_transcript()
+        line, state.rkp_line = state.rkp_line, None
+        if line is not None:
+            extra: dict[str, Any] = {}
+            if state.first_audio_ms is not None:
+                extra["first_audio_ms"] = state.first_audio_ms
+            if message.interrupted:
+                extra["interrupted"] = True
+            FEED.finish(line, message.content, **extra)
         state.harness.on_turn_complete()
 
     @transport.event_handler("on_client_disconnected")
@@ -605,7 +606,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             "stt": "parakeet-tdt-0.6b-v2-int8",
             "tts": models.tts.voice_name,
             "vision": vision is not None,
-            "turn_stop": f"SpeechTimeout(vad_stop={VAD_PARAMS.stop_secs}s,+{USER_SPEECH_TIMEOUT}s)",
+            "turn_stop": f"SpeechTimeout(vad_stop={models.config.vad_stop_secs}s,+{models.config.speech_timeout_secs}s)",
             "llm": llm_url,
             "active_calls": len(calls),
         }
@@ -664,7 +665,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         t0 = time.perf_counter()
         out = await asyncio.to_thread(vision.scan_scene)
         ms = round((time.perf_counter() - t0) * 1000)
-        log_line("TOOL", "scan_scene() [button]", ms=ms, tool="scan_scene")
+        FEED.add("TOOL", "scan_scene() [button]", ms=ms, tool="scan_scene")
         return out if isinstance(out, dict) else {"result": out}
 
     @app.post("/reset")
@@ -676,28 +677,27 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         for hsm in list(harnesses.values()):
             hsm.reset()
         idle_harness.reset()
-        TRANSCRIPT.clear()
-        _notify_transcript()
+        FEED.clear()
         return {"ok": True}
 
     @app.get("/events")
     async def events(request: Request):
         q: asyncio.Queue = asyncio.Queue(maxsize=4)
-        _TRANSCRIPT_LISTENERS.add(q)
+        FEED.listeners.add(q)
 
         async def gen():
             try:
-                yield f"data: {json.dumps(list(TRANSCRIPT))}\n\n"
+                yield f"data: {json.dumps(FEED.snapshot())}\n\n"
                 while True:
                     if await request.is_disconnected():
                         break
                     try:
                         await asyncio.wait_for(q.get(), timeout=15.0)
-                        yield f"data: {json.dumps(list(TRANSCRIPT))}\n\n"
+                        yield f"data: {json.dumps(FEED.snapshot())}\n\n"
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
             finally:
-                _TRANSCRIPT_LISTENERS.discard(q)
+                FEED.listeners.discard(q)
 
         return StreamingResponse(
             gen(),
@@ -734,11 +734,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
                 return JSONResponse({"error": str(e)}, status_code=400)
         # Apply live VAD changes to active calls
         if any(k in patch for k in ("vad_stop_secs", "vad_start_secs", "vad_min_volume")):
-            new_vad = VADParams(
-                stop_secs=models.config.vad_stop_secs,
-                start_secs=models.config.vad_start_secs,
-                min_volume=models.config.vad_min_volume,
-            )
+            new_vad = vad_params(models.config)
             for vad in list(vads.values()):
                 vad.set_params(new_vad)
         return {"ok": True, "config": updated}
@@ -755,7 +751,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         return {
             **base,
             "vision": vision is not None,
-            "transcript": list(TRANSCRIPT),
+            "transcript": FEED.snapshot(),
             "active_calls": len(calls),
             "voice": models.tts.voice_name,
             "config": models.config.to_dict(),
