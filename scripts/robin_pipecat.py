@@ -256,8 +256,10 @@ class VisionContextInjector(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame):
             t0 = time.perf_counter()
+            in_view_summary = ""
             if self._vision is not None:
                 raw = self._vision.perception_snapshot()
+                in_view_summary = str(raw.get("in_view_summary") or "")
                 snap = PerceptionSnapshot(
                     frame_b64=raw.get("frame_b64"),
                     frame_age_ms=raw.get("frame_age_ms"),
@@ -271,14 +273,16 @@ class VisionContextInjector(FrameProcessor):
             else:
                 snap = PerceptionSnapshot()
             msgs = frame.context.get_messages()
+            world_ctx = self._people.format_world_context(in_view_names=snap.recognised_names)
+            if in_view_summary:  # 2+ faces: tell RKP who is left/center/right for targeted enroll_user
+                world_ctx = f"{world_ctx}. {in_view_summary}" if world_ctx else in_view_summary
             inject_perception_into_messages(
                 msgs,
                 snap,
                 vision_mode=self._config.vision_mode,
-                inject_identity=self._config.inject_identity,
+                inject_identity=self._config.inject_identity and not bool(world_ctx),
             )
             # Dynamic world-model injection: keep the compact `people` table fresh on every turn
-            world_ctx = self._people.format_world_context(in_view_names=snap.recognised_names)
             if world_ctx and msgs and msgs[-1].get("role") == "user":
                 c = msgs[-1].get("content")
                 tag = f"[{world_ctx}] "
@@ -411,13 +415,11 @@ class LocalTTSService(TTSService):
 TOOL_SCHEMAS = [
     FunctionSchema(
         name="enroll_user",
-        description=(
-            "Coarse multi-modal enrollment skill: captures multi-frame face biometrics, extracts a short visual appearance summary, "
-            "and commits a structured person profile into the shared people database. Call once the user gives their name (and optional favorite drink)."
-        ),
+        description="Enroll the person in front of the camera under their name (and optional favorite drink), or update/correct their enrolled name or spelling.",
         properties={
             "name": {"type": "string", "description": "The person's name (use spelled letters if spelled out)."},
             "favorite_drink": {"type": "string", "description": "Optional favorite drink if mentioned."},
+            "target": {"type": "string", "description": "Which person to enroll when multiple people are visible: 'closest' (default), 'left', 'right', 'center', 'unknown', or slot number like '1' or '2'."},
         },
         required=["name"],
     ),
@@ -449,31 +451,50 @@ def run_enroll_user(
     favorite_drink: str | None = None,
     *,
     transcript: str = "",
+    target: str = "closest",
 ) -> dict[str, Any]:
     """Standalone coarse `enroll_user` skill shared by both Agentic (LLM) and Direct (/skills/enroll_user) callers."""
     if models.vision is None:
         return {"status": "FAILED", "reason": "vision_unavailable"}
     spelled = SC.decode_spelled_name(transcript) if transcript else None
     clean_name = " ".join(str(name or "").strip().split())
-    if spelled:
+    # Only override clean_name with decoded spelling if clean_name wasn't explicitly spoken
+    if spelled and (not clean_name or clean_name.lower() not in transcript.lower()):
         clean_name = spelled
-    if not clean_name:
-        return {"status": "FAILED", "reason": "need_name"}
+    if not clean_name or clean_name.lower() in ("rkp", "robin", "user", "guest", "me", "unknown"):
+        return {
+            "status": "NEED_NAME",
+            "instruction": "Ask the user for their name first, then call enroll_user(name=...) on their next message.",
+        }
     if transcript:
         hay = (transcript + " " + (spelled or "")).lower()
         tokens = [t for t in clean_name.lower().split() if len(t) >= 2]
         if tokens and not any(t in hay for t in tokens):
-            return {"status": "FAILED", "reason": "name_not_in_transcript"}
+            return {
+                "status": "NEED_NAME",
+                "instruction": "The user has not given their name yet. Ask for their name, then call enroll_user(name=...) once they tell you.",
+            }
 
+    target = str(target or "closest").strip() or "closest"
     existing = models.people.find_by_name(clean_name)
+    # If the TARGETED person in view is already enrolled under a prior spelling, reuse their person_id
+    if existing is None:
+        sel = models.vision.select_person(target) if hasattr(models.vision, "select_person") else None
+        known_in_view = (sel or {}).get("name")
+        if known_in_view:
+            existing = models.people.find_by_name(known_in_view)
     person_id = existing.person_id if existing else models.people.next_person_id()
     drink = (" ".join(str(favorite_drink).strip().split()) or None) if favorite_drink else (existing.favorite_drink if existing else None)
 
     out = models.vision.enroll_person_profile(
-        person_id, clean_name, favorite_drink=drink, capture_appearance=True
+        person_id, clean_name, favorite_drink=drink, target=target, capture_appearance=True, allow_rename=True
     )
     if not out.get("ok"):
-        return {"status": "FAILED", "reason": str(out.get("error") or "no_clear_face")}
+        fail = {"status": "FAILED", "reason": str(out.get("error") or "no_clear_face")}
+        if out.get("in_view"):
+            fail["in_view"] = out["in_view"]
+        return fail
+    person_id = str(out.get("person_id") or person_id)
 
     rec = PersonRecord(
         person_id=person_id,
@@ -493,6 +514,8 @@ def run_enroll_user(
         "favorite_drink": rec.favorite_drink,
         "appearance": rec.appearance,
         "is_seated": rec.is_seated,
+        "target": target,
+        "position": out.get("position"),
     }
 
 
@@ -511,6 +534,7 @@ def register_tools(llm: OpenAILLMService, models: SharedModels, state: CallState
                         args.get("name", ""),
                         args.get("favorite_drink"),
                         transcript=state.last_user_text,
+                        target=str(args.get("target") or "closest"),
                     )
                 elif name == "remember_preference":
                     out = await asyncio.to_thread(
@@ -773,9 +797,10 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             str(body.get("name") or ""),
             body.get("favorite_drink"),
             transcript=str(body.get("transcript") or ""),
+            target=str(body.get("target") or "closest"),
         )
         ms = round((time.perf_counter() - t0) * 1000)
-        FEED.add("TOOL", f"enroll_user(name={body.get('name', '')}) [skill]", ms=ms, tool="enroll_user")
+        FEED.add("TOOL", f"enroll_user(name={body.get('name', '')}, target={body.get('target') or 'closest'}) [skill]", ms=ms, tool="enroll_user")
         return JSONResponse(out, status_code=200 if out.get("status") == "SUCCESS" else 400)
 
     @app.get("/people")
@@ -948,6 +973,7 @@ button:disabled{opacity:.4}
     <div class="row">
       <button id="src">Cam: Laptop</button>
       <button id="flip" disabled>Flip</button>
+      <button id="enroll">Enroll</button>
       <button id="scan">Scan Scene</button>
       <button id="reset">Reset</button>
     </div>
@@ -1049,6 +1075,23 @@ $("flip").onclick = async () => {
   facing = facing === "environment" ? "user" : "environment";
   try { await startPhoneCam(); } catch (e) { showErr(e); }
 };
+$("enroll").onclick = async () => {
+  const name = (window.prompt("Guest name to enroll:") || "").trim();
+  if (!name) return;
+  const drink = (window.prompt("Favorite drink (optional):") || "").trim() || null;
+  let target = "closest";
+  if (lastTracked.length > 1) {
+    target = (window.prompt(`${lastInView}\nWho is ${name}? closest, left, center, right, unknown, or slot 1-${lastTracked.length}:`, "closest") || "closest").trim() || "closest";
+  }
+  $("enroll").disabled = true;
+  try {
+    const res = await post("/skills/enroll_user", { name, favorite_drink: drink, target });
+    if (res.status !== "SUCCESS") showErr(res.reason || res.instruction || "enroll failed");
+    else showErr("");
+    poll();
+  } catch (e) { showErr(e); }
+  finally { $("enroll").disabled = false; }
+};
 $("scan").onclick = async () => {
   $("scan").disabled = true;
   try { await post("/scan"); poll(); } catch (e) { showErr(e); }
@@ -1140,8 +1183,14 @@ function startEvents() {
     };
   } catch (e) {}
 }
+let lastTracked = [], lastInView = "";
 async function poll() {
-  try { render(await api("/state")); } catch (e) { /* server busy or restarting */ }
+  try {
+    const s = await api("/state");
+    lastTracked = Array.isArray(s.tracked_people) ? s.tracked_people : [];
+    lastInView = s.in_view_summary || "";
+    render(s);
+  } catch (e) { /* server busy or restarting */ }
 }
 setInterval(poll, 1000);
 

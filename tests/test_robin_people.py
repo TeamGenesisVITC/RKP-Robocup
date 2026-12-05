@@ -7,7 +7,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
 from robin_people import (  # noqa: E402
-    EnrollmentPhase, EnrollmentSession, PeopleStore, PersonRecord, extract_profile_json, fuzzy_match_known,
+    EnrollmentPhase, EnrollmentSession, PeopleStore, PersonRecord, expand_person_bbox, extract_profile_json,
+    format_in_view_summary, fuzzy_match_known, select_tracked_person, spatial_position,
 )
 
 
@@ -154,3 +155,61 @@ def test_session_cancel_and_restart():
     assert s.apply_extraction({"name": "X"}) == (EnrollmentPhase.IDLE, "")
     s.start()
     assert s.phase is EnrollmentPhase.COLLECTING and s.name is None
+
+
+# ---- multi-person spatial targeting (synthetic 1280x720 frame, no webcam) ----
+
+@pytest.fixture
+def three_people():
+    # Abdur left (mid-size), Unknown #2 center (largest = closest), Unknown #3 right (smallest)
+    return [
+        {"slot": 1, "track_id": "t7", "name": "Abdur", "score": 0.81, "position": "left",
+         "bbox": [150, 200, 140, 170], "area": 140 * 170, "dist_m": 1.14, "cx": 0.17},
+        {"slot": 2, "track_id": "t9", "name": None, "score": 0.0, "position": "center",
+         "bbox": [560, 180, 180, 220], "area": 180 * 220, "dist_m": 0.89, "cx": 0.51},
+        {"slot": 3, "track_id": "t12", "name": None, "score": 0.0, "position": "right",
+         "bbox": [1000, 220, 100, 120], "area": 100 * 120, "dist_m": 1.6, "cx": 0.82},
+    ]
+
+
+def test_spatial_position_thresholds():
+    assert [spatial_position(c) for c in (0.0, 0.37, 0.38, 0.5, 0.62, 0.63, 1.0)] ==         ["left", "left", "center", "center", "center", "right", "right"]
+
+
+@pytest.mark.parametrize("target,tid", [
+    ("left", "t7"), ("leftmost", "t7"), ("right", "t12"), ("rightmost", "t12"),
+    ("center", "t9"), ("middle", "t9"), ("closest", "t9"), ("", "t9"), ("largest", "t9"),
+    ("unknown", "t9"), ("new", "t9"), ("2", "t9"), ("unknown_2", "t9"), ("person_3", "t12"), ("1", "t7"),
+    ("Abdur", "t7"), ("abdur", "t7"), ("  ABDUR ", "t7"),
+])
+def test_select_tracked_person_targets(three_people, target, tid):
+    assert select_tracked_person(three_people, target)["track_id"] == tid
+
+
+def test_select_tracked_person_misses(three_people):
+    assert select_tracked_person(three_people, "4") is None
+    assert select_tracked_person(three_people, "Charlie") is None
+    assert select_tracked_person([], "closest") is None
+    assert select_tracked_person([three_people[0]], "unknown") is None  # only a recognised face in view
+
+
+def test_unknown_picks_largest_unrecognised(three_people):
+    three_people[1]["name"] = "Charlie"                                 # center now recognised
+    assert select_tracked_person(three_people, "unknown")["track_id"] == "t12"
+    assert select_tracked_person(three_people, "charlie")["slot"] == 2
+
+
+def test_in_view_summary(three_people):
+    assert format_in_view_summary(three_people) ==         "3 people in view: Abdur [left], Unknown #2 [center], Unknown #3 [right]"
+    assert format_in_view_summary(three_people[:1]) == ""
+    assert format_in_view_summary([]) == ""
+
+
+def test_expand_person_bbox_clamped(three_people):
+    x0, y0, x1, y1 = expand_person_bbox(three_people[0]["bbox"], 1280, 720)
+    assert (x0, y0, x1, y1) == (45, 132, 395, 720)                      # 2.5x wide, clamped at frame bottom
+    assert expand_person_bbox([1250, 10, 60, 60], 1280, 720) == (1205, 0, 1280, 220)
+    # crops of neighbours do not swallow each other's faces
+    lx1 = expand_person_bbox(three_people[0]["bbox"], 1280, 720)[2]
+    cx0 = expand_person_bbox(three_people[1]["bbox"], 1280, 720)[0]
+    assert lx1 <= three_people[1]["bbox"][0] and cx0 >= three_people[0]["bbox"][0] + three_people[0]["bbox"][2]

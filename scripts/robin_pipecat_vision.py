@@ -41,6 +41,9 @@ for _p in (HERE, ROOT, WSL_RKP):
 
 import robin_world as RW  # noqa: E402
 import stream_core as SC  # noqa: E402
+from robin_people import (  # noqa: E402
+    expand_person_bbox, format_in_view_summary, person_label, select_tracked_person, spatial_position,
+)
 from rkp_io import perception as PE  # noqa: E402
 from rkp_io import scene_memory as SM  # noqa: E402
 
@@ -53,9 +56,9 @@ TARGET_FPS = 24.0
 FACE_PERIOD_S = 0.16            # ~6 Hz Face ID
 CAM_IDLE_RELEASE_S = 1.5
 CAM_DEMAND_S = 4.0              # how long a tool's frame request keeps the camera open
-STREAM_W = 480
+STREAM_W = 640
 PHONE_SILENT_S = 3.0
-VLM_W, VLM_Q, VLM_PERIOD_S = 384, 72, 0.20   # pre-cached VLM JPEG (~5 Hz) so turns never encode
+VLM_W, VLM_Q, VLM_PERIOD_S = 640, 74, 0.20    # pre-cached 640w VLM JPEG (~5 Hz) so turns never encode; capture stays 720p
 
 PLACEHOLDER_NAMES = frozenset({
     "user", "me", "myself", "guest", "person", "unknown", "face", "name", "someone", "speaker",
@@ -108,6 +111,7 @@ class VisionToolsRuntime:
         self._vlm_enc_t = 0.0
         self._seen_names: list[str] = []                    # refreshed at Face ID rate for O(1) snapshots
         self._seen_unknown = 0
+        self._tracked_people: list[dict] = []              # sorted left->right, rebuilt at Face ID rate
         self.fps = 0.0
         self._fps_frames, self._fps_t = 0, time.time()
 
@@ -135,8 +139,9 @@ class VisionToolsRuntime:
             return
         backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
         cap = cv2.VideoCapture(self.cam_index, backend)
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
         cap.set(cv2.CAP_PROP_FPS, 30)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         self.cap = cap
@@ -154,6 +159,7 @@ class VisionToolsRuntime:
         with self._frame_lock:
             self._camera_ok = False
             self._cached_boxes = []
+            self._tracked_people = []
             self.memory.update_people([], frame_ok=False)
 
     def _camera_needed(self) -> bool:
@@ -235,6 +241,7 @@ class VisionToolsRuntime:
         """O(1), lock-free view for the turn critical path; never opens the camera."""
         b64, ts = self._vlm_b64, self._vlm_b64_ts
         fresh = b64 is not None and time.time() - ts <= 3.0
+        tracked = self._tracked_people                      # atomic reference swap from the Face ID thread
         return {
             "frame_b64": b64 if fresh else None,
             "frame_age_ms": round((time.time() - ts) * 1000.0, 1) if ts else None,
@@ -244,7 +251,35 @@ class VisionToolsRuntime:
             "camera_source": self.camera_source,
             "camera_open": self.cap is not None,
             "fps": round(self.fps, 1),
+            "people_in_view": len(tracked),
+            "in_view_summary": format_in_view_summary(tracked),
         }
+
+    def tracked_people(self) -> list[dict]:
+        """Live faces sorted left->right: slot, track_id, name, score, position, bbox, area, dist_m, cx."""
+        return [dict(p) for p in self._tracked_people]
+
+    def select_person(self, target: str = "closest") -> Optional[dict]:
+        """Resolve 'closest' | 'left' | 'right' | 'center' | 'unknown' | slot ('2', 'unknown_2') | known name
+        to one tracked face. Falls back to SceneMemory's active track when no boxes are cached yet."""
+        tracked = self._tracked_people
+        if tracked:
+            return select_tracked_person(tracked, target)
+        t = str(target or "").strip().lower()
+        snap = self.memory.snapshot()
+        people = list(snap.people)
+        if not people:
+            return None
+        if t not in ("", "closest", "largest", "nearest", "active", "1"):
+            named = next((p for p in people if getattr(p, "name", None)
+                          and str(p.name).strip().lower() == t), None)
+            if named is None:
+                return None
+            people = [named]
+        act = people[0] if len(people) == 1 else (snap.active or people[0])
+        return {"slot": 1, "track_id": getattr(act, "track_id", None), "name": getattr(act, "name", None),
+                "score": round(float(getattr(act, "score", 0.0) or 0.0), 2), "position": "center",
+                "bbox": None, "area": 0, "dist_m": None, "cx": 0.5}
 
     def recognised_names(self) -> list[str]:
         snap = self.memory.snapshot()
@@ -266,6 +301,7 @@ class VisionToolsRuntime:
             if not frame_ok:
                 self._cached_boxes = []
                 self._seen_names, self._seen_unknown = [], 0
+                self._tracked_people = []
                 self.memory.update_people([], frame_ok=False)
             elif now_mono - self._last_face_ts >= FACE_PERIOD_S:
                 self._last_face_ts = now_mono
@@ -309,9 +345,23 @@ class VisionToolsRuntime:
                 self._fps_frames, self._fps_t = 0, now
 
     def _face_id(self, frame: np.ndarray, w: int, h: int) -> list:
-        self.detector.setInputSize((w, h))
-        _, raw_faces = self.detector.detect(frame)
-        faces = [] if raw_faces is None else list(raw_faces)
+        # Run YuNet on <=640w for speed, then scale landmarks back to full 720p for crisp SFace crops
+        if w > 640:
+            dw, dh = 640, max(1, int(round(h * 640.0 / w)))
+            det_img = cv2.resize(frame, (dw, dh), interpolation=cv2.INTER_LINEAR)
+            sx, sy = w / float(dw), h / float(dh)
+        else:
+            det_img, dw, dh, sx, sy = frame, w, h, 1.0, 1.0
+        self.detector.setInputSize((dw, dh))
+        _, raw_faces = self.detector.detect(det_img)
+        faces = []
+        if raw_faces is not None:
+            for rf in raw_faces:
+                f = rf.copy()
+                if sx != 1.0 or sy != 1.0:
+                    f[0::2][:7] *= sx
+                    f[1::2][:7] *= sy
+                faces.append(f)
         obs = []
         for idx, f in enumerate(faces):
             x, fw = int(f[0]), int(f[2])
@@ -330,7 +380,7 @@ class VisionToolsRuntime:
         by_id = {getattr(p, "track_id", None): p for p in people}
         self._seen_names = [p.name for p in people if getattr(p, "name", None)]
         self._seen_unknown = len(people) - len(self._seen_names)
-        boxes = []
+        entries = []
         for idx, f in enumerate(faces):
             x, y, fw, fh = int(f[0]), int(f[1]), int(f[2]), int(f[3])
             tid = track_ids[idx] if idx < len(track_ids) else None
@@ -339,8 +389,24 @@ class VisionToolsRuntime:
             raw_score = float(getattr(tr, "score", 0.0) or 0.0) if tr else 0.0
             name, score = self.face_smoother.update(tid if tid is not None else f"idx{idx}", raw_name, raw_score,
                                                     obs[idx].get("embedding"))
-            color = (60, 220, 110) if name else (50, 185, 255)
-            boxes.append((x, y, fw, fh, color, f"{name} ({score:.2f})" if name else "Unknown"))
+            cx = (x + fw / 2.0) / float(max(w, 1))
+            entries.append({"track_id": tid, "name": name or None, "score": round(float(score or 0.0), 2),
+                            "position": spatial_position(cx), "bbox": [x, y, fw, fh], "area": fw * fh,
+                            "dist_m": obs[idx]["xyz"][2], "cx": round(cx, 2), "_cx": cx})
+        entries.sort(key=lambda e: e["_cx"])
+        for slot, e in enumerate(entries, 1):
+            del e["_cx"]
+            e["slot"] = slot
+        self._tracked_people = entries
+        boxes = []
+        for e in entries:
+            x, y, fw, fh = e["bbox"]
+            if e["name"]:
+                color, label = (60, 220, 110), f"{e['name']} ({e['score']:.2f})"
+            else:
+                color = (50, 185, 255)
+                label = f"Unknown #{e['slot']}" + (f" ({e['position']})" if len(entries) > 1 else "")
+            boxes.append((x, y, fw, fh, color, label))
         return boxes
 
     # ------------------------------------------------------------------ phone camera
@@ -355,6 +421,7 @@ class VisionToolsRuntime:
                 self._phone_frame_ts = time.time()          # grace period before a silent phone counts as offline
                 self._cached_boxes = []
                 self._seen_names, self._seen_unknown = [], 0
+                self._tracked_people = []
                 self._vlm_b64, self._vlm_b64_ts, self._vlm_b64_bytes = None, 0.0, 0
                 self.face_smoother.clear()
         return {"ok": True, "camera_source": self.camera_source}
@@ -466,7 +533,10 @@ class VisionToolsRuntime:
                 frame = self.request_frame(timeout=2.0)
             if frame is None:
                 return {"ok": False, "error": "no_camera_frame"}
-            small = cv2.resize(frame, (480, 360), interpolation=cv2.INTER_AREA)
+            fh_, fw_ = frame.shape[:2]
+            k = min(1.0, 480.0 / max(fh_, fw_, 1))          # fit in 480x480, keep aspect (person crops are tall)
+            small = cv2.resize(frame, (max(1, int(fw_ * k)), max(1, int(fh_ * k))), interpolation=cv2.INTER_AREA) \
+                if k < 1.0 else frame
             ok, jpg = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 76])
             if not ok:
                 return {"ok": False, "error": "jpeg_encode_failed"}
@@ -479,7 +549,7 @@ class VisionToolsRuntime:
                         {"type": "text", "text": "Describe the person's appearance."},
                         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]},
                 ],
-                "max_tokens": 70, "temperature": 0.0, "cache_prompt": True,
+                "max_tokens": 90, "temperature": 0.0, "cache_prompt": True,
                 "response_format": {"type": "json_object"},
                 "chat_template_kwargs": {"enable_thinking": False}, "stream": False,
             }
@@ -487,7 +557,9 @@ class VisionToolsRuntime:
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.load(resp)
-            parsed = json.loads(data["choices"][0]["message"].get("content") or "{}")
+            raw_content = str(data["choices"][0]["message"].get("content") or "").strip()
+            s_i, e_i = raw_content.find("{"), raw_content.rfind("}")
+            parsed = json.loads(raw_content[s_i : e_i + 1] if (s_i >= 0 and e_i > s_i) else "{}")
             appearance = " ".join(str(parsed.get("appearance") or "").split()[:12])
             seated = parsed.get("is_seated")
             is_seated = seated if isinstance(seated, bool) else str(seated).strip().lower() == "true"
@@ -497,30 +569,52 @@ class VisionToolsRuntime:
             return {"ok": False, "error": str(e), "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
     def enroll_person_profile(self, person_id: str, name: str, favorite_drink: Optional[str] = None, *,
-                              capture_appearance: bool = True) -> dict:
-        """Enroll a face under an explicit person_id/name, save the drink, and (optionally) a VLM appearance note.
-        Face enrollment never fails because of the VLM."""
+                              target: str = "closest", capture_appearance: bool = True,
+                              allow_rename: bool = True) -> dict:
+        """Enroll the targeted face ('closest', 'left', 'right', 'center', 'unknown', slot '2', or a known name to
+        rename) under an explicit person_id/name, save drink & a VLM appearance of ONLY that person's crop."""
         person_id, name = _clean_name(person_id), _clean_name(name)
         favorite_drink = str(favorite_drink or "").strip() or None
         if not name or name.lower() in PLACEHOLDER_NAMES:
             return {"ok": False, "error": "need_name"}
         person_id = person_id or name
+        target = str(target or "closest").strip() or "closest"
 
-        snap = self.memory.snapshot()
-        act = snap.active or (snap.people[0] if snap.people else None)
-        if act is None and self.request_frame(timeout=2.5) is not None:
-            deadline = time.time() + 1.5
-            while time.time() < deadline and act is None:
+        sel = self.select_person(target)
+        if sel is None and self.request_frame(timeout=2.5) is not None:
+            deadline = time.time() + 1.5                    # let ~6 Hz Face ID see the face(s) a few times
+            while time.time() < deadline and sel is None:
                 time.sleep(0.2)
-                snap = self.memory.snapshot()
-                act = snap.active or (snap.people[0] if snap.people else None)
-        if act is None:
+                sel = self.select_person(target)
+        if sel is None:
+            if self._tracked_people or self.memory.snapshot().people:
+                return {"ok": False, "error": "target_not_found", "target": target,
+                        "in_view": format_in_view_summary(self._tracked_people)
+                        or ", ".join(person_label(p) for p in self._tracked_people)}
             return {"ok": False, "error": "no_face_in_view"}
-        known = getattr(act, "name", None)
+        tid = sel.get("track_id")
+        act = next((p for p in self.memory.snapshot().people if getattr(p, "track_id", None) == tid), None)
+        known = sel.get("name") or (getattr(act, "name", None) if act is not None else None)
         if known and known.lower() not in (name.lower(), person_id.lower()):
-            return {"ok": False, "error": "face_already_known", "known_as": known}
+            if not allow_rename:
+                return {"ok": False, "error": "face_already_known", "known_as": known}
+            # Rename existing face rows in SQLite + reload in-memory FaceDB
+            try:
+                con = sqlite3.connect(self.db_path)
+                row = con.execute("SELECT person_id FROM faces WHERE lower(name)=? LIMIT 1", (known.lower(),)).fetchone()
+                if row and row[0]:
+                    person_id = str(row[0])
+                con.execute("UPDATE faces SET name=? WHERE person_id=? OR lower(name)=?", (name, person_id, known.lower()))
+                con.execute("UPDATE guests SET name=? WHERE lower(name)=?", (name, known.lower()))
+                con.commit()
+                con.close()
+                if hasattr(self.face_db, "_reload"):
+                    self.face_db._reload()
+                elif hasattr(self.face_db, "load"):
+                    self.face_db.load()
+            except Exception:
+                pass
 
-        tid = getattr(act, "track_id", None)
         emb = self.face_smoother.averaged_embedding(tid) if tid is not None else None   # up to 3 smoothed frames
         multi = emb is not None
         if emb is None:                                     # sample the live track over ~5 Face ID ticks
@@ -535,7 +629,7 @@ class VisionToolsRuntime:
                 if time.time() >= deadline:
                     break
                 time.sleep(FACE_PERIOD_S)
-            if not samples and getattr(act, "embedding", None) is not None:
+            if not samples and act is not None and getattr(act, "embedding", None) is not None:
                 samples = [np.asarray(act.embedding, np.float32).reshape(-1)]
             if samples:
                 m = np.mean(np.stack(samples), axis=0)
@@ -551,12 +645,20 @@ class VisionToolsRuntime:
 
         appearance, is_seated = "", None
         if capture_appearance:
-            d = self.describe_appearance(self.request_frame(timeout=2.0))
+            frame = self.request_frame(timeout=2.0)
+            bbox = sel.get("bbox")
+            if frame is not None and bbox:                  # crop to THIS person so 2+ people never get mixed up
+                fh_, fw_ = frame.shape[:2]
+                x0, y0, x1, y1 = expand_person_bbox(bbox, fw_, fh_)
+                frame = frame[y0:y1, x0:x1].copy()
+            d = self.describe_appearance(frame)
             if d.get("ok"):
                 appearance, is_seated = d.get("appearance", ""), d.get("is_seated")
         return {"ok": True, "person_id": person_id, "name": name, "favorite_drink": favorite_drink,
                 "appearance": appearance, "is_seated": is_seated,
-                "face_embedding_ref": f"vec_{person_id}", "multi_frame": multi}
+                "face_embedding_ref": f"vec_{person_id}", "multi_frame": multi,
+                "target": target, "slot": sel.get("slot"), "position": sel.get("position"),
+                "renamed_from": known if known and known.lower() not in (name.lower(), person_id.lower()) else None}
 
     def scan_scene(self, question: str = "") -> dict:
         with self._lock:
@@ -653,6 +755,7 @@ class VisionToolsRuntime:
             self._init_memory()
             self.face_smoother.clear()
             self._cached_boxes = []
+            self._tracked_people = []
         with self._lock:
             self.last_scan_ts, self.last_scan_ms, self._last_objects = 0.0, 0.0, []
         return {"ok": True}
@@ -674,6 +777,8 @@ class VisionToolsRuntime:
                 "scan_age_s": round(time.time() - self.last_scan_ts, 1) if self.last_scan_ts else None,
                 "people": [{"id": getattr(p, "track_id", ""), "name": getattr(p, "name", None),
                             "score": round(float(getattr(p, "score", 0.0) or 0.0), 2)} for p in snap.people],
+                "tracked_people": self.tracked_people(),
+                "in_view_summary": format_in_view_summary(self._tracked_people),
                 "guests": self._guests(),
                 "objects": [{"label": getattr(o, "label", str(o)), "location": getattr(o, "location", "")} for o in snap.objects],
                 "scene_caption": snap.caption or "",

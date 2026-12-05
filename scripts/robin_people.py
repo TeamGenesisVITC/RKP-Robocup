@@ -6,6 +6,8 @@ factual summary of that table into the LLM prompt via `PeopleStore.format_world_
 """
 from __future__ import annotations
 
+from typing import Optional
+
 import difflib
 import json
 import os
@@ -273,3 +275,62 @@ class EnrollmentSession:
     def to_dict(self) -> dict:
         return {"phase": self.phase.value, "name": self.name, "favorite_drink": self.favorite_drink,
                 "face_frames": self.face_frames, "person_id": self.person_id}
+
+
+# ---- multi-person spatial targeting (pure; used by robin_pipecat_vision) ----
+
+LEFT_CX, RIGHT_CX = 0.38, 0.62
+
+
+def spatial_position(cx: float) -> str:
+    """Normalised horizontal face centre (0 = left edge of the displayed frame) -> 'left' | 'center' | 'right'."""
+    return "left" if cx < LEFT_CX else ("right" if cx > RIGHT_CX else "center")
+
+
+def person_label(p: dict) -> str:
+    """'Abdur' for recognised faces, 'Unknown #2' for unknowns (slot keeps several unknowns distinguishable)."""
+    return str(p["name"]) if p.get("name") else f"Unknown #{p.get('slot')}"
+
+
+def format_in_view_summary(people: list) -> str:
+    """'2 people in view: Abdur [left], Unknown #2 [right]' when 2+ people are tracked, else ''."""
+    if len(people) < 2:
+        return ""
+    return f"{len(people)} people in view: " + ", ".join(
+        f"{person_label(p)} [{p.get('position', 'center')}]" for p in people)
+
+
+def select_tracked_person(people: list, target: str = "closest") -> Optional[dict]:
+    """Pick one tracked face by spatial / slot / name target. Pure: works on the dicts in `_tracked_people`."""
+    if not people:
+        return None
+    t = " ".join(str(target or "").strip().lower().replace("_", " ").replace("#", " ").split())
+    by_area = lambda p: float(p.get("area") or 0.0)  # noqa: E731
+    by_cx = lambda p: float(p.get("cx", 0.5))  # noqa: E731
+    if t in ("", "closest", "largest", "nearest", "active"):
+        return max(people, key=by_area)
+    if t in ("left", "leftmost"):
+        return min(people, key=by_cx)
+    if t in ("right", "rightmost"):
+        return max(people, key=by_cx)
+    if t in ("center", "centre", "middle"):
+        return min(people, key=lambda p: abs(by_cx(p) - 0.5))
+    if t in ("unknown", "new", "stranger"):
+        unknown = [p for p in people if not p.get("name")]
+        return max(unknown, key=by_area) if unknown else None
+    toks = t.split()
+    if toks and toks[-1].isdigit() and (len(toks) == 1 or toks[0] in ("unknown", "person", "slot", "guest", "face")):
+        slot = int(toks[-1])
+        return next((p for p in people if int(p.get("slot") or 0) == slot), None)
+    return next((p for p in people if p.get("name") and str(p["name"]).strip().lower() == t), None)
+
+
+def expand_person_bbox(bbox, w: int, h: int, x_scale: float = 2.5, down_scale: float = 3.5) -> tuple:
+    """Face bbox [x, y, fw, fh] -> head+torso crop (x0, y0, x1, y1): ~2.5x wider, ~3.5 face-heights downward."""
+    x, y, fw, fh = (float(v) for v in bbox)
+    cx = x + fw / 2.0
+    half = fw * x_scale / 2.0
+    x0, x1 = int(max(0, cx - half)), int(min(w, cx + half))
+    y0, y1 = int(max(0, y - 0.4 * fh)), int(min(h, y + fh * down_scale))
+    return x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)
+

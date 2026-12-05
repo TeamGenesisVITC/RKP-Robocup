@@ -43,7 +43,7 @@ class HarnessConfig:
     vad_start_secs: float = 0.12
     vad_min_volume: float = 0.35
     speech_timeout_secs: float = 0.05
-    llm_temperature: float = 0.4
+    llm_temperature: float = 0.0
     llm_max_tokens: int = 120
     enable_thinking: bool = False
     tts_voice: str = "alan"
