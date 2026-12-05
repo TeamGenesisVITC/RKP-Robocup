@@ -11,13 +11,90 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from enum import Enum
 from typing import Callable
 
 log = logging.getLogger("robin.harness")
 
 IN_VIEW_PREFIX = "[In view:"
+
+
+class VisionMode(str, Enum):
+    ALWAYS = "always"
+    OFF = "off"
+
+
+TTS_VOICES = frozenset({"alan", "northern", "cori"})
+_RANGES: dict[str, tuple[float, float]] = {
+    "vad_stop_secs": (0.15, 2.0), "vad_start_secs": (0.05, 1.0), "vad_min_volume": (0.05, 0.95),
+    "speech_timeout_secs": (0.0, 1.0), "llm_temperature": (0.0, 1.5), "llm_max_tokens": (20, 512),
+    "tts_length_scale": (0.55, 1.40),
+}
+
+
+@dataclass
+class HarnessConfig:
+    """Every runtime knob of the harness, validated. update() is atomic."""
+    vision_mode: VisionMode = VisionMode.ALWAYS
+    inject_identity: bool = True
+    tools_enabled: bool = True
+    vad_stop_secs: float = 0.45
+    vad_start_secs: float = 0.12
+    vad_min_volume: float = 0.35
+    speech_timeout_secs: float = 0.05
+    llm_temperature: float = 0.4
+    llm_max_tokens: int = 120
+    enable_thinking: bool = False
+    tts_voice: str = "alan"
+    tts_length_scale: float = 0.84
+    tts_trim_silence: bool = True
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["vision_mode"] = self.vision_mode.value
+        return d
+
+    @staticmethod
+    def _coerce(key: str, typ: str, value: object) -> object:
+        if key == "vision_mode":
+            try:
+                return VisionMode(value)
+            except ValueError:
+                raise ValueError(f"vision_mode must be one of {[m.value for m in VisionMode]}") from None
+        if key == "tts_voice":
+            if value not in TTS_VOICES:
+                raise ValueError(f"tts_voice must be one of {sorted(TTS_VOICES)}, got {value!r}")
+            return value
+        if typ == "bool":
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be bool, got {type(value).__name__}")
+            return value
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{key} must be a number, got {type(value).__name__}")
+        if typ == "int":
+            if isinstance(value, float) and not value.is_integer():
+                raise ValueError(f"{key} must be an integer, got {value!r}")
+            value = int(value)
+        else:
+            value = float(value)
+        lo, hi = _RANGES[key]
+        if not lo <= value <= hi:
+            raise ValueError(f"{key}={value} out of range [{lo}, {hi}]")
+        return value
+
+    def update(self, patch: dict) -> dict:
+        """Validate the whole patch first, then apply it; on any error nothing changes."""
+        if not isinstance(patch, dict):
+            raise ValueError("patch must be a dict")
+        types = {f.name: f.type for f in fields(self)}
+        unknown = sorted(set(patch) - set(types))
+        if unknown:
+            raise ValueError(f"unknown config keys: {unknown}")
+        staged = {k: self._coerce(k, str(types[k]), v) for k, v in patch.items()}
+        for k, v in staged.items():
+            setattr(self, k, v)
+        return self.to_dict()
 
 
 class TurnPhase(str, Enum):
@@ -201,15 +278,19 @@ def _text_of(content: object) -> str:
     return ""
 
 
-def inject_perception_into_messages(msgs: list[dict], snap: PerceptionSnapshot) -> int:
+def inject_perception_into_messages(msgs: list[dict], snap: PerceptionSnapshot, *,
+                                    vision_mode: VisionMode = VisionMode.ALWAYS,
+                                    inject_identity: bool = True) -> int:
     """Mutate `msgs` so only the newest user message may carry an image (snap's frame).
 
     Older user messages are flattened to text; assistant/system/tool messages are never
     touched. Idempotent. Returns the number of image parts removed (a re-attached
-    identical frame is not counted).
+    identical frame is not counted). VisionMode.OFF strips every user image and attaches
+    none; inject_identity=False skips the "[In view: ...]" prefix.
     """
     newest = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].get("role") == "user"), None)
-    new_url = f"data:image/jpeg;base64,{snap.frame_b64}" if snap.frame_b64 else None
+    use_frame = VisionMode(vision_mode) is VisionMode.ALWAYS and snap.frame_b64
+    new_url = f"data:image/jpeg;base64,{snap.frame_b64}" if use_frame else None
     stripped = 0
     for i, m in enumerate(msgs):
         if m.get("role") != "user" or not isinstance(m.get("content"), list):
@@ -224,7 +305,7 @@ def inject_perception_into_messages(msgs: list[dict], snap: PerceptionSnapshot) 
         return stripped
     m = msgs[newest]
     text = _text_of(m.get("content"))
-    if snap.recognised_names and not text.startswith(IN_VIEW_PREFIX):
+    if inject_identity and snap.recognised_names and not text.startswith(IN_VIEW_PREFIX):
         text = f"{IN_VIEW_PREFIX} {', '.join(snap.recognised_names)}] {text}"
     if new_url:
         m["content"] = [{"type": "image_url", "image_url": {"url": new_url}},

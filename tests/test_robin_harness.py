@@ -8,7 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from robin_harness import (  # noqa: E402
     VALID_TRANSITIONS,
+    HarnessConfig,
     HarnessStateMachine,
+    VisionMode,
     PerceptionSnapshot,
     TurnPhase as P,
     inject_perception_into_messages,
@@ -206,3 +208,64 @@ def test_no_user_message_is_noop():
     msgs = [{"role": "system", "content": "sys"}]
     assert inject_perception_into_messages(msgs, SNAP) == 0
     assert msgs == [{"role": "system", "content": "sys"}]
+
+
+def test_vision_off_strips_images_and_attaches_none():
+    msgs = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:old"}},
+                                         {"type": "text", "text": "q1"}]},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:new"}},
+                                         {"type": "text", "text": "q2"}]}]
+    assert inject_perception_into_messages(msgs, SNAP, vision_mode=VisionMode.OFF) == 2
+    assert images(msgs) == 0
+    assert msgs[0]["content"] == "q1"
+    assert msgs[2]["content"] == "[In view: Abdur] q2"
+    assert inject_perception_into_messages(msgs, SNAP, vision_mode="off") == 0  # idempotent, str ok
+
+
+def test_inject_identity_false_skips_prefix():
+    msgs = [{"role": "user", "content": "hi"}]
+    inject_perception_into_messages(msgs, SNAP, inject_identity=False)
+    assert msgs[0]["content"][1]["text"] == "hi" and images(msgs) == 1
+    msgs = [{"role": "user", "content": "hi"}]
+    inject_perception_into_messages(msgs, SNAP, vision_mode=VisionMode.OFF, inject_identity=False)
+    assert msgs == [{"role": "user", "content": "hi"}]
+
+
+# --- HarnessConfig ---------------------------------------------------------------------
+def test_config_defaults_and_to_dict_json_safe():
+    cfg = HarnessConfig()
+    d = cfg.to_dict()
+    assert d["vision_mode"] == "always" and d["tts_voice"] == "alan" and d["llm_max_tokens"] == 120
+    assert json.loads(json.dumps(d)) == d and len(d) == 13
+
+
+def test_config_valid_update():
+    cfg = HarnessConfig()
+    out = cfg.update({"vision_mode": "off", "inject_identity": False, "vad_stop_secs": 0.6,
+                      "llm_max_tokens": 256, "llm_temperature": 0, "tts_voice": "northern",
+                      "tts_length_scale": 1.4})
+    assert cfg.vision_mode is VisionMode.OFF and out["vision_mode"] == "off"
+    assert cfg.inject_identity is False and cfg.vad_stop_secs == 0.6 and cfg.llm_max_tokens == 256
+    assert isinstance(cfg.llm_temperature, float) and cfg.tts_voice == "northern"
+    assert out == cfg.to_dict()
+    assert cfg.update({}) == out
+
+
+@pytest.mark.parametrize("bad", [
+    {"vad_stop_secs": 0.6, "nope": 1},                 # unknown key
+    {"vad_stop_secs": 0.6, "llm_max_tokens": 10},      # out of range
+    {"vad_stop_secs": 0.6, "vad_min_volume": 0.99},    # out of range
+    {"vad_stop_secs": 0.6, "tts_voice": "bob"},        # not in set
+    {"vad_stop_secs": 0.6, "vision_mode": "sometimes"},
+    {"vad_stop_secs": 0.6, "tools_enabled": "yes"},    # wrong type
+    {"vad_stop_secs": 0.6, "llm_temperature": True},   # bool is not a number
+    {"vad_stop_secs": 0.6, "llm_max_tokens": 100.5},   # non-integer
+    {"vad_stop_secs": 0.6, "speech_timeout_secs": "0.1"},
+])
+def test_config_update_is_atomic_on_error(bad):
+    cfg = HarnessConfig()
+    before = cfg.to_dict()
+    with pytest.raises(ValueError):
+        cfg.update(bad)
+    assert cfg.to_dict() == before

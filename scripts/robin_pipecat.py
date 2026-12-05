@@ -71,6 +71,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.utils.time import time_now_iso8601
 
 from robin_harness import (
+    HarnessConfig,
     HarnessStateMachine,
     PerceptionSnapshot,
     inject_perception_into_messages,
@@ -98,11 +99,12 @@ USER_SPEECH_TIMEOUT = 0.05
 STT_TTFS_P99 = 0.35  # < stop_secs, so the STT safety-net wait collapses to 0
 
 SYSTEM_PROMPT = (
-    "You are RKP, a quick-witted, grounded voice assistant sharing the room with the user. "
-    "Talk like a real person: brief, natural, and direct — one or two spoken sentences, plain English only, no markdown, emojis, or customer-service filler. "
-    "You receive live camera frames with the user's messages as natural sight: use them quietly and accurately without announcing that you see a camera frame. "
-    "Only describe what is genuinely visible, and answer general questions straight away. "
-    "Use your memory tools silently when someone introduces themselves or shares a preference — never claim you saved something unless the tool actually ran."
+    "You are RKP, a helpful, sharp voice assistant sharing the room with the user. "
+    "Talk like a real person in one or two short spoken sentences — plain English only, no markdown, emojis, or customer-service filler. "
+    "Each user message includes a live camera frame so you can see what is around you if relevant; "
+    "ignore the camera frame for general knowledge questions (recipes, facts, advice, chat) and answer them directly and helpfully. "
+    "When asked about what you see, only mention things actually in the frame. "
+    "Use your memory tools when someone introduces themselves or shares a preference."
 )
 
 TRANSCRIPT: deque[dict[str, Any]] = deque(maxlen=25)
@@ -202,6 +204,11 @@ class SharedModels:
             self.tts = PiperFallbackEngine()
         self.tts_rate = int(self.tts.sample_rate)
         self.tts_lock = threading.Lock()
+        self.config = HarnessConfig(
+            tts_voice=getattr(self.tts, "voice_key", "alan"),
+            tts_length_scale=float(getattr(self.tts, "length_scale", 0.84)),
+            tts_trim_silence=bool(getattr(self.tts, "trim_silence", True)),
+        )
 
         self.vision = None
         if VisionToolsRuntime is not None:
@@ -223,12 +230,13 @@ class CallState:
 
 
 class VisionContextInjector(FrameProcessor):
-    """Harness-level always-on vision: O(1) perception snapshot + idempotent context injection."""
+    """Harness-level always-on vision: O(1) perception snapshot + controllable context injection."""
 
-    def __init__(self, vision, state: CallState, **kwargs):
+    def __init__(self, vision, state: CallState, config: HarnessConfig, **kwargs):
         super().__init__(**kwargs)
         self._vision = vision
         self._state = state
+        self._config = config
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -248,7 +256,12 @@ class VisionContextInjector(FrameProcessor):
                 )
             else:
                 snap = PerceptionSnapshot()
-            inject_perception_into_messages(frame.context.get_messages(), snap)
+            inject_perception_into_messages(
+                frame.context.get_messages(),
+                snap,
+                vision_mode=self._config.vision_mode,
+                inject_identity=self._config.inject_identity,
+            )
             inject_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             self._state.harness.on_perception_injected(snap, inject_ms)
         await self.push_frame(frame, direction)
@@ -448,42 +461,50 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
                 system += " " + line
         except Exception:  # noqa: BLE001
             logger.exception("state_prompt_line failed")
+    cfg = models.config
     llm = OpenAILLMService(
         api_key="local",
         base_url=llm_url.rstrip("/") + "/v1",
         settings=OpenAILLMService.Settings(
             model="qwen3.5-9b",
             system_instruction=system,
-            temperature=0.4,
-            max_tokens=120,
+            temperature=cfg.llm_temperature,
+            max_tokens=cfg.llm_max_tokens,
             extra={
                 "extra_body": {
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "chat_template_kwargs": {"enable_thinking": cfg.enable_thinking},
                     "cache_prompt": True,  # keep llama-server KV prefix hot
                     "id_slot": 0,
                 }
             },
         ),
     )
-    if vision is not None:
+    if vision is not None and cfg.tools_enabled:
         register_tools(llm, vision)
         context = LLMContext(tools=ToolsSchema(standard_tools=TOOL_SCHEMAS))
     else:
         context = LLMContext()
     tts = LocalTTSService(models, state)
+    vad = SileroVADAnalyzer(
+        params=VADParams(
+            stop_secs=cfg.vad_stop_secs,
+            start_secs=cfg.vad_start_secs,
+            min_volume=cfg.vad_min_volume,
+        )
+    )
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(params=VAD_PARAMS),
+            vad_analyzer=vad,
             # Replaces the default Smart Turn v3 stop strategy (the 5 s hang).
             user_turn_strategies=UserTurnStrategies(
                 start=[VADUserTurnStartStrategy(), TranscriptionUserTurnStartStrategy()],
-                stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=USER_SPEECH_TIMEOUT)],
+                stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=cfg.speech_timeout_secs)],
             ),
             user_turn_stop_timeout=1.5,
         ),
     )
-    vision_inj = VisionContextInjector(vision, state)
+    vision_inj = VisionContextInjector(vision, state, cfg)
     tap = LiveTranscriptTap(state)
     pipeline = Pipeline(
         [
@@ -528,7 +549,7 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
         logger.info(f"Peer {connection.pc_id} disconnected; cancelling pipeline")
         await task.cancel()
 
-    return task, context, state.harness
+    return task, context, state.harness, vad
 
 
 # ---------------------------------------------------------------- web app
@@ -536,6 +557,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
     calls: dict[str, asyncio.Task] = {}
     contexts: dict[str, LLMContext] = {}
     harnesses: dict[str, HarnessStateMachine] = {}
+    vads: dict[str, SileroVADAnalyzer] = {}
     idle_harness = HarnessStateMachine()
     vision = models.vision
 
@@ -570,6 +592,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             calls.pop(pc_id, None)
             contexts.pop(pc_id, None)
             harnesses.pop(pc_id, None)
+            vads.pop(pc_id, None)
             await connection.disconnect()
             logger.info(f"Call {pc_id} ended ({len(calls)} active)")
 
@@ -597,10 +620,11 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         is_local = (not fwd) and host in ("127.0.0.1", "localhost", "::1")
         connection = SmallWebRTCConnection(ice_servers=[] if is_local else ICE_SERVERS)
         await connection.initialize(sdp=body["sdp"], type=body["type"])
-        task, ctx, hsm = build_task(connection, models, llm_url)
+        task, ctx, hsm, vad = build_task(connection, models, llm_url)
         pc_id = connection.pc_id
         contexts[pc_id] = ctx
         harnesses[pc_id] = hsm
+        vads[pc_id] = vad
         calls[pc_id] = asyncio.create_task(run_call(pc_id, task, connection))
         logger.info(f"Call {pc_id} started ({len(calls)} active)")
         return connection.get_answer()
@@ -681,6 +705,44 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @app.get("/config")
+    async def get_config():
+        voices = models.tts.available_voices() if hasattr(models.tts, "available_voices") else [models.tts.voice_name]
+        return {"config": models.config.to_dict(), "available_voices": voices}
+
+    @app.post("/config")
+    async def update_config(request: Request):
+        patch = await request.json()
+        if not isinstance(patch, dict):
+            return JSONResponse({"error": "expected JSON object"}, status_code=400)
+        try:
+            updated = models.config.update(patch)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        # Apply live TTS changes
+        if hasattr(models.tts, "configure") and any(
+            k in patch for k in ("tts_voice", "tts_length_scale", "tts_trim_silence")
+        ):
+            try:
+                await asyncio.to_thread(
+                    models.tts.configure,
+                    voice=models.config.tts_voice if "tts_voice" in patch else None,
+                    length_scale=models.config.tts_length_scale if "tts_length_scale" in patch else None,
+                    trim_silence=models.config.tts_trim_silence if "tts_trim_silence" in patch else None,
+                )
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+        # Apply live VAD changes to active calls
+        if any(k in patch for k in ("vad_stop_secs", "vad_start_secs", "vad_min_volume")):
+            new_vad = VADParams(
+                stop_secs=models.config.vad_stop_secs,
+                start_secs=models.config.vad_start_secs,
+                min_volume=models.config.vad_min_volume,
+            )
+            for vad in list(vads.values()):
+                vad.set_params(new_vad)
+        return {"ok": True, "config": updated}
+
     @app.get("/state")
     async def get_state():
         base: dict[str, Any] = {}
@@ -696,6 +758,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             "transcript": list(TRANSCRIPT),
             "active_calls": len(calls),
             "voice": models.tts.voice_name,
+            "config": models.config.to_dict(),
             "harness": active_hsm.snapshot_dict(),
         }
 
@@ -736,6 +799,10 @@ button{min-height:48px;min-width:48px;border:0;border-radius:12px;font:inherit;f
   color:var(--fg);background:var(--card);cursor:pointer;padding:0 12px;-webkit-tap-highlight-color:transparent}
 button:disabled{opacity:.4}
 .row button{flex:1}
+.ctrlbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ctrlbar button,.ctrlbar select{min-height:36px;min-width:0;padding:0 10px;border-radius:10px;font-size:12px;
+  font-weight:600;color:var(--fg);background:var(--card);border:1px solid var(--line);cursor:pointer}
+.ctrlbar button.on{border-color:var(--ok);color:var(--ok)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;min-height:20px}
 .chip{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px}
 .chat{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
@@ -759,6 +826,7 @@ button:disabled{opacity:.4}
 <body><div class="app">
 <header>
   <h1>RKP &middot; Pipecat WebRTC</h1>
+  <span id="phase" class="badge">phase: idle</span>
   <span id="state" class="badge">disconnected</span>
   <span id="voice" class="badge">voice: &hellip;</span>
 </header>
@@ -770,6 +838,27 @@ button:disabled{opacity:.4}
       <button id="flip" disabled>Flip</button>
       <button id="scan">Scan Scene</button>
       <button id="reset">Reset</button>
+    </div>
+    <div class="ctrlbar">
+      <button id="c-vis" class="on">Vision: always</button>
+      <button id="c-id" class="on">ID: on</button>
+      <select id="c-voice" title="TTS Voice">
+        <option value="alan">alan</option>
+        <option value="northern">northern</option>
+        <option value="cori">cori</option>
+      </select>
+      <select id="c-speed" title="TTS Speed">
+        <option value="0.78">0.78 fast</option>
+        <option value="0.84">0.84 snappy</option>
+        <option value="0.94">0.94 normal</option>
+        <option value="1.05">1.05 calm</option>
+      </select>
+      <select id="c-vad" title="VAD Stop">
+        <option value="0.35">VAD 0.35s</option>
+        <option value="0.45">VAD 0.45s</option>
+        <option value="0.6">VAD 0.60s</option>
+        <option value="0.8">VAD 0.80s</option>
+      </select>
     </div>
     <div class="chips" id="guests"></div>
   </section>
@@ -886,8 +975,36 @@ function renderTranscript(t) {
   }
   if (atBottom || t.length <= 3) log.scrollTop = log.scrollHeight;
 }
+let cfg = {};
+async function patchConfig(p) {
+  try {
+    const res = await post("/config", p);
+    if (res.config) syncConfigUI(res.config);
+    showErr("");
+  } catch (e) { showErr(e); }
+}
+function syncConfigUI(c) {
+  if (!c) return;
+  cfg = c;
+  const visOn = c.vision_mode === "always";
+  $("c-vis").textContent = "Vision: " + (c.vision_mode || "always");
+  $("c-vis").classList.toggle("on", visOn);
+  $("c-id").textContent = "ID: " + (c.inject_identity ? "on" : "off");
+  $("c-id").classList.toggle("on", !!c.inject_identity);
+  if (c.tts_voice) $("c-voice").value = c.tts_voice;
+  if (c.tts_length_scale != null) $("c-speed").value = String(c.tts_length_scale);
+  if (c.vad_stop_secs != null) $("c-vad").value = String(c.vad_stop_secs);
+}
+$("c-vis").onclick = () => patchConfig({ vision_mode: cfg.vision_mode === "always" ? "off" : "always" });
+$("c-id").onclick = () => patchConfig({ inject_identity: !cfg.inject_identity });
+$("c-voice").onchange = (e) => patchConfig({ tts_voice: e.target.value });
+$("c-speed").onchange = (e) => patchConfig({ tts_length_scale: parseFloat(e.target.value) });
+$("c-vad").onchange = (e) => patchConfig({ vad_stop_secs: parseFloat(e.target.value) });
+
 function render(s) {
   if (s.voice) $("voice").textContent = "voice: " + s.voice;
+  if (s.harness && s.harness.phase) $("phase").textContent = "phase: " + s.harness.phase;
+  if (s.config) syncConfigUI(s.config);
   const chips = $("guests"); chips.innerHTML = "";
   for (const n of guestNames(s)) {
     const el = document.createElement("span"); el.className = "chip"; el.textContent = n; chips.appendChild(el);
