@@ -40,6 +40,8 @@ PEAK = 10 ** (PEAK_DBFS / 20)  # ~0.841
 MAX_GAIN = 4.0  # never boost a quiet sentence by more than +12 dB
 PRESENCE = 0.2  # first-difference high-frequency tilt (~+2.9 dB at Nyquist, ~0 dB at 300 Hz)
 FADE_MS = 4  # tiny fade in/out to avoid clicks at sentence boundaries
+TRIM_THRESH = 0.008  # ~-42 dBFS: below this at the edges is vocoder silence
+TRIM_PRE_MS, TRIM_TAIL_MS = 8, 20
 
 
 def _resolve_model(name: str) -> tuple[str, Path]:
@@ -75,6 +77,8 @@ class LocalTTSEngine:
         # We do our own normalisation, so turn Piper's full-scale normaliser off.
         self._cfg = SynthesisConfig(length_scale=length_scale, normalize_audio=False)
         self._fade = max(1, int(self.sample_rate * FADE_MS / 1000))
+        self._pre_pad = int(self.sample_rate * TRIM_PRE_MS / 1000)
+        self._tail_pad = int(self.sample_rate * TRIM_TAIL_MS / 1000)
         self._lock = threading.Lock()
         self.synth_pcm16("Hello, I'm Robin.")  # warm-up (ORT arena + espeak)
 
@@ -84,6 +88,10 @@ class LocalTTSEngine:
         if x.size == 0:
             return b""
         x = x - float(x.mean())  # DC removal
+        # Trim Piper's ~150-220 ms leading / trailing vocoder silence (keep 8 ms pre-pad, 20 ms tail).
+        loud = np.flatnonzero(np.abs(x) > TRIM_THRESH)
+        if loud.size:
+            x = x[max(0, loud[0] - self._pre_pad) : loud[-1] + 1 + self._tail_pad]
         # Gentle presence lift: y[n] = x[n] + a*(x[n] - x[n-1])
         y = x.copy()
         y[1:] += PRESENCE * (x[1:] - x[:-1])

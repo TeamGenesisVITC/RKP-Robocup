@@ -55,6 +55,7 @@ CAM_IDLE_RELEASE_S = 1.5
 CAM_DEMAND_S = 4.0              # how long a tool's frame request keeps the camera open
 STREAM_W = 480
 PHONE_SILENT_S = 3.0
+VLM_W, VLM_Q, VLM_PERIOD_S = 384, 72, 0.20   # pre-cached VLM JPEG (~5 Hz) so turns never encode
 
 PLACEHOLDER_NAMES = frozenset({
     "user", "me", "myself", "guest", "person", "unknown", "face", "name", "someone", "speaker",
@@ -101,6 +102,12 @@ class VisionToolsRuntime:
         self._stream_quality = 56                          # adaptive 36..58
         self._cached_boxes: list = []
         self._last_face_ts = 0.0
+        self._vlm_b64: Optional[str] = None
+        self._vlm_b64_ts = 0.0
+        self._vlm_b64_bytes = 0
+        self._vlm_enc_t = 0.0
+        self._seen_names: list[str] = []                    # refreshed at Face ID rate for O(1) snapshots
+        self._seen_unknown = 0
         self.fps = 0.0
         self._fps_frames, self._fps_t = 0, time.time()
 
@@ -208,6 +215,41 @@ class VisionToolsRuntime:
                         else self.last_raw_frame.copy()
                 self._frame_cond.wait(timeout=min(0.25, left))
 
+    def latest_frame_b64(self, max_w: int = VLM_W, quality: int = VLM_Q) -> Optional[str]:
+        """Non-blocking snapshot of the latest live camera frame (base64 JPEG) for always-on VLM vision.
+        Default size is O(1): returns the JPEG pre-encoded by _process_frame."""
+        if (max_w, quality) == (VLM_W, VLM_Q):
+            b64, ts = self._vlm_b64, self._vlm_b64_ts
+            return b64 if b64 is not None and time.time() - ts <= 3.0 else None
+        with self._frame_cond:
+            raw = None if (self.last_raw_frame is None or time.time() - self._frame_ts > 3.0) else self.last_raw_frame.copy()
+        if raw is None:
+            return None
+        h, w = raw.shape[:2]
+        if w > max_w:
+            raw = cv2.resize(raw, (max_w, int(h * max_w / w)), interpolation=cv2.INTER_AREA)
+        ok, jpg = cv2.imencode(".jpg", raw, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        return base64.b64encode(jpg.tobytes()).decode("ascii") if ok else None
+
+    def perception_snapshot(self) -> dict:
+        """O(1), lock-free view for the turn critical path; never opens the camera."""
+        b64, ts = self._vlm_b64, self._vlm_b64_ts
+        fresh = b64 is not None and time.time() - ts <= 3.0
+        return {
+            "frame_b64": b64 if fresh else None,
+            "frame_age_ms": round((time.time() - ts) * 1000.0, 1) if ts else None,
+            "frame_bytes": self._vlm_b64_bytes if fresh else 0,
+            "recognised_names": list(self._seen_names),
+            "unknown_count": self._seen_unknown,
+            "camera_source": self.camera_source,
+            "camera_open": self.cap is not None,
+            "fps": round(self.fps, 1),
+        }
+
+    def recognised_names(self) -> list[str]:
+        snap = self.memory.snapshot()
+        return [p.name for p in snap.people if getattr(p, "name", None)]
+
     # ------------------------------------------------------------------ frame pipeline
     def _process_frame(self, frame: np.ndarray, flip: bool = False, source: Optional[str] = None):
         """24 FPS display path with ~6 Hz YuNet/SFace Face ID + temporal smoothing overlay."""
@@ -223,6 +265,7 @@ class VisionToolsRuntime:
             now_mono = time.perf_counter()
             if not frame_ok:
                 self._cached_boxes = []
+                self._seen_names, self._seen_unknown = [], 0
                 self.memory.update_people([], frame_ok=False)
             elif now_mono - self._last_face_ts >= FACE_PERIOD_S:
                 self._last_face_ts = now_mono
@@ -241,6 +284,13 @@ class VisionToolsRuntime:
                 cv2.rectangle(stream_img, (bx, max(0, by - 20)), (bx + max(bw, 110), by), color, -1)
                 cv2.putText(stream_img, label, (bx + 5, max(14, by - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.48,
                             (15, 15, 15), 1, cv2.LINE_AA)
+            vlm_b64 = None
+            if now_mono - self._vlm_enc_t >= VLM_PERIOD_S:
+                self._vlm_enc_t = now_mono
+                vlm_img = cv2.resize(frame, (VLM_W, max(1, int(h * VLM_W / w))), interpolation=cv2.INTER_AREA)                     if w > VLM_W else frame
+                ok_v, vbuf = cv2.imencode(".jpg", vlm_img, [int(cv2.IMWRITE_JPEG_QUALITY), VLM_Q])
+                if ok_v:
+                    vlm_b64 = base64.b64encode(vbuf.tobytes()).decode("ascii")
             ok_jpg, buf = cv2.imencode(".jpg", stream_img, [int(cv2.IMWRITE_JPEG_QUALITY), int(self._stream_quality)])
             with self._frame_cond:
                 self.last_raw_frame = frame
@@ -248,6 +298,8 @@ class VisionToolsRuntime:
                 if ok_jpg:
                     self.last_jpeg = buf.tobytes()
                     self._frame_seq += 1
+                if vlm_b64 is not None:
+                    self._vlm_b64, self._vlm_b64_ts, self._vlm_b64_bytes = vlm_b64, self._frame_ts, len(vbuf)
                 self._frame_cond.notify_all()
 
             self._fps_frames += 1
@@ -274,7 +326,10 @@ class VisionToolsRuntime:
             est_x = round(((x + fw / 2) - w / 2) / (w / 2) * est_z * 0.5, 2)
             obs.append({"person_id": f"p{idx}", "xyz": (est_x, 0.0, est_z), "embedding": emb})
         track_ids = self.memory.update_people(obs, frame_ok=True)
-        by_id = {getattr(p, "track_id", None): p for p in self.memory.snapshot().people}
+        people = self.memory.snapshot().people
+        by_id = {getattr(p, "track_id", None): p for p in people}
+        self._seen_names = [p.name for p in people if getattr(p, "name", None)]
+        self._seen_unknown = len(people) - len(self._seen_names)
         boxes = []
         for idx, f in enumerate(faces):
             x, y, fw, fh = int(f[0]), int(f[1]), int(f[2]), int(f[3])
@@ -299,6 +354,8 @@ class VisionToolsRuntime:
                 self._phone_seq = 0
                 self._phone_frame_ts = time.time()          # grace period before a silent phone counts as offline
                 self._cached_boxes = []
+                self._seen_names, self._seen_unknown = [], 0
+                self._vlm_b64, self._vlm_b64_ts, self._vlm_b64_bytes = None, 0.0, 0
                 self.face_smoother.clear()
         return {"ok": True, "camera_source": self.camera_source}
 

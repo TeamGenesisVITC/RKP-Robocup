@@ -44,6 +44,7 @@ from pipecat.frames.frames import (
     ErrorFrame,
     Frame,
     InterruptionFrame,
+    LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMTextFrame,
     TranscriptionFrame,
@@ -69,6 +70,11 @@ from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.utils.time import time_now_iso8601
 
+from robin_harness import (
+    HarnessStateMachine,
+    PerceptionSnapshot,
+    inject_perception_into_messages,
+)
 try:  # sibling worker modules; optional until they land
     from robin_tts_engine import LocalTTSEngine
 except Exception as _e:  # noqa: BLE001
@@ -87,18 +93,16 @@ STT_RATE = 16000
 ICE_SERVERS = ["stun:stun.l.google.com:19302"]
 
 # Turn-taking knobs (see module docstring).
-VAD_PARAMS = VADParams(stop_secs=0.55, start_secs=0.15, min_volume=0.35)
-USER_SPEECH_TIMEOUT = 0.10
+VAD_PARAMS = VADParams(stop_secs=0.45, start_secs=0.12, min_volume=0.35)
+USER_SPEECH_TIMEOUT = 0.05
 STT_TTFS_P99 = 0.35  # < stop_secs, so the STT safety-net wait collapses to 0
 
 SYSTEM_PROMPT = (
-    "You are RKP, a quick-witted, grounded voice assistant sitting in the room with the user. "
-    "Talk like a real person: brief, natural, and direct — usually one or two spoken sentences, "
-    "plain English only, no markdown, emojis, or customer-service filler. "
-    "Be observant and understated: treat visual context as quiet background awareness rather than announcing it out loud, "
-    "and answer general questions straight away. "
-    "For anything that needs your camera or memory — including when someone introduces themselves or asks what you can see — "
-    "call the appropriate tool immediately without narrating it, and never claim you saw, cannot see, learned, or saved something unless the tool actually ran."
+    "You are RKP, a quick-witted, grounded voice assistant sharing the room with the user. "
+    "Talk like a real person: brief, natural, and direct — one or two spoken sentences, plain English only, no markdown, emojis, or customer-service filler. "
+    "You receive live camera frames with the user's messages as natural sight: use them quietly and accurately without announcing that you see a camera frame. "
+    "Only describe what is genuinely visible, and answer general questions straight away. "
+    "Use your memory tools silently when someone introduces themselves or shares a preference — never claim you saved something unless the tool actually ran."
 )
 
 TRANSCRIPT: deque[dict[str, Any]] = deque(maxlen=25)
@@ -209,12 +213,45 @@ class SharedModels:
 
 
 class CallState:
-    """Per-call latency bookkeeping for the live transcript."""
+    """Per-call explicit harness state & latency bookkeeping."""
 
     def __init__(self) -> None:
         self.user_done_at: float | None = None
         self.first_audio_ms: int | None = None
         self.last_rkp_entry: dict[str, Any] | None = None
+        self.harness = HarnessStateMachine()
+
+
+class VisionContextInjector(FrameProcessor):
+    """Harness-level always-on vision: O(1) perception snapshot + idempotent context injection."""
+
+    def __init__(self, vision, state: CallState, **kwargs):
+        super().__init__(**kwargs)
+        self._vision = vision
+        self._state = state
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, LLMContextFrame):
+            t0 = time.perf_counter()
+            if self._vision is not None:
+                raw = self._vision.perception_snapshot()
+                snap = PerceptionSnapshot(
+                    frame_b64=raw.get("frame_b64"),
+                    frame_age_ms=raw.get("frame_age_ms"),
+                    frame_bytes=int(raw.get("frame_bytes") or 0),
+                    recognised_names=tuple(raw.get("recognised_names") or ()),
+                    unknown_count=int(raw.get("unknown_count") or 0),
+                    camera_source=str(raw.get("camera_source") or "laptop"),
+                    camera_open=bool(raw.get("camera_open")),
+                    fps=float(raw.get("fps") or 0.0),
+                )
+            else:
+                snap = PerceptionSnapshot()
+            inject_perception_into_messages(frame.context.get_messages(), snap)
+            inject_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+            self._state.harness.on_perception_injected(snap, inject_ms)
+        await self.push_frame(frame, direction)
 
 
 class LiveTranscriptTap(FrameProcessor):
@@ -228,12 +265,19 @@ class LiveTranscriptTap(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMTextFrame) and frame.text:
+            self._state.harness.on_llm_first_token()
             if self._current is None:
                 self._current = start_stream_line("RKP", frame.text)
                 self._state.last_rkp_entry = self._current
             else:
                 append_stream_token(self._current, frame.text)
-        elif isinstance(frame, (LLMFullResponseEndFrame, InterruptionFrame)):
+        elif isinstance(frame, LLMFullResponseEndFrame):
+            if self._current is not None:
+                extra = {"first_audio_ms": self._state.first_audio_ms} if self._state.first_audio_ms is not None else {}
+                finish_stream_line(self._current, **extra)
+                self._current = None
+        elif isinstance(frame, InterruptionFrame):
+            self._state.harness.on_interrupt()
             if self._current is not None:
                 extra = {"first_audio_ms": self._state.first_audio_ms} if self._state.first_audio_ms is not None else {}
                 finish_stream_line(self._current, **extra)
@@ -278,6 +322,7 @@ class ParakeetSTTService(SegmentedSTTService):
             stt_ms = round((time.perf_counter() - t0) * 1000)
             self._state.user_done_at = time.perf_counter()
             self._state.first_audio_ms = None
+            self._state.harness.on_stt_complete(stt_ms)
             log_line("USER", text, stt_ms=stt_ms)
             # finalized=True short-circuits the stop strategy's STT safety net.
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), finalized=True)
@@ -310,6 +355,8 @@ class LocalTTSService(TTSService):
             st = self._state
             if st.user_done_at is not None and st.first_audio_ms is None:
                 st.first_audio_ms = round((time.perf_counter() - st.user_done_at) * 1000)
+            if pcm:
+                st.harness.on_tts_first_audio()
             for i in range(0, len(pcm), 8192):
                 yield pcm[i : i + 8192]
 
@@ -334,17 +381,6 @@ TOOL_SCHEMAS = [
         description="Learn the face currently in front of the camera under the person's name when they introduce themselves or ask to be remembered. Use the spelled name if spelled out.",
         properties={"name": {"type": "string", "description": "The person's first name."}},
         required=["name"],
-    ),
-    FunctionSchema(
-        name="scan_scene",
-        description="Look through the live camera right now to see what the user is holding, wearing, showing, or what is in the room. Always call this before saying you can or cannot see something.",
-        properties={
-            "question": {
-                "type": "string",
-                "description": "Optional specific visual question about the camera frame (e.g. what the user is holding).",
-            }
-        },
-        required=[],
     ),
     FunctionSchema(
         name="remember_preference",
@@ -447,12 +483,14 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
             user_turn_stop_timeout=1.5,
         ),
     )
+    vision_inj = VisionContextInjector(vision, state)
     tap = LiveTranscriptTap(state)
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
             aggregators.user(),
+            vision_inj,
             llm,
             tap,
             tts,
@@ -469,6 +507,10 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
         ),
     )
 
+    @aggregators.user().event_handler("on_user_turn_started")
+    async def _on_user_started(_agg, _strategy):
+        state.harness.on_user_speech_start()
+
     @aggregators.user().event_handler("on_user_turn_stopped")
     async def _on_user_stopped(_agg, strategy, _message):
         logger.debug(f"user turn stopped by {type(strategy).__name__}")
@@ -479,19 +521,22 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
         if entry is not None and state.first_audio_ms is not None and entry.get("first_audio_ms") is None:
             entry["first_audio_ms"] = state.first_audio_ms
             _notify_transcript()
+        state.harness.on_turn_complete()
 
     @transport.event_handler("on_client_disconnected")
     async def _on_disconnected(_transport, _client):
         logger.info(f"Peer {connection.pc_id} disconnected; cancelling pipeline")
         await task.cancel()
 
-    return task, context
+    return task, context, state.harness
 
 
 # ---------------------------------------------------------------- web app
 def create_app(models: SharedModels, llm_url: str) -> FastAPI:
     calls: dict[str, asyncio.Task] = {}
     contexts: dict[str, LLMContext] = {}
+    harnesses: dict[str, HarnessStateMachine] = {}
+    idle_harness = HarnessStateMachine()
     vision = models.vision
 
     @asynccontextmanager
@@ -524,6 +569,7 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         finally:
             calls.pop(pc_id, None)
             contexts.pop(pc_id, None)
+            harnesses.pop(pc_id, None)
             await connection.disconnect()
             logger.info(f"Call {pc_id} ended ({len(calls)} active)")
 
@@ -551,9 +597,10 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
         is_local = (not fwd) and host in ("127.0.0.1", "localhost", "::1")
         connection = SmallWebRTCConnection(ice_servers=[] if is_local else ICE_SERVERS)
         await connection.initialize(sdp=body["sdp"], type=body["type"])
-        task, ctx = build_task(connection, models, llm_url)
+        task, ctx, hsm = build_task(connection, models, llm_url)
         pc_id = connection.pc_id
         contexts[pc_id] = ctx
+        harnesses[pc_id] = hsm
         calls[pc_id] = asyncio.create_task(run_call(pc_id, task, connection))
         logger.info(f"Call {pc_id} started ({len(calls)} active)")
         return connection.get_answer()
@@ -602,6 +649,9 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
             vision.reset()
         for ctx in list(contexts.values()):
             ctx.set_messages([])
+        for hsm in list(harnesses.values()):
+            hsm.reset()
+        idle_harness.reset()
         TRANSCRIPT.clear()
         _notify_transcript()
         return {"ok": True}
@@ -639,12 +689,14 @@ def create_app(models: SharedModels, llm_url: str) -> FastAPI:
                 base = dict(vision.state())
             except Exception as e:  # noqa: BLE001
                 base = {"vision_error": str(e)}
+        active_hsm = next(reversed(harnesses.values()), idle_harness)
         return {
             **base,
             "vision": vision is not None,
             "transcript": list(TRANSCRIPT),
             "active_calls": len(calls),
             "voice": models.tts.voice_name,
+            "harness": active_hsm.snapshot_dict(),
         }
 
     @app.get("/", response_class=HTMLResponse)
