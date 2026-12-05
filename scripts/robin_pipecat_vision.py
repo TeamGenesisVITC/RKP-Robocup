@@ -196,7 +196,7 @@ class VisionToolsRuntime:
                 self._stop.wait(0.05)
                 continue
             try:
-                self._process_frame(frame, flip=True, source="laptop")
+                self._process_frame(frame, flip=False, source="laptop")
             except Exception:
                 pass
             rem = target_dt - (time.perf_counter() - t0)

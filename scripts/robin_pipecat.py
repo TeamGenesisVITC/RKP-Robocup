@@ -282,19 +282,15 @@ class VisionContextInjector(FrameProcessor):
                 vision_mode=self._config.vision_mode,
                 inject_identity=self._config.inject_identity and not bool(world_ctx),
             )
-            # Dynamic world-model injection: keep the compact `people` table fresh on every turn
-            if world_ctx and msgs and msgs[-1].get("role") == "user":
-                c = msgs[-1].get("content")
-                tag = f"[{world_ctx}] "
-                if isinstance(c, str) and not c.startswith(tag):
-                    msgs[-1]["content"] = tag + c
-                elif isinstance(c, list):
-                    for part in c:
-                        if isinstance(part, dict) and part.get("type") == "text":
-                            t = part.get("text") or ""
-                            if not t.startswith(tag):
-                                part["text"] = tag + t
-                            break
+            # Dynamic world-model injection: one live system-level state block (never duplicated onto past turns)
+            has_world_sys = bool(msgs and msgs[0].get("role") == "system")
+            if world_ctx:
+                if has_world_sys:
+                    msgs[0]["content"] = world_ctx
+                else:
+                    msgs.insert(0, {"role": "system", "content": world_ctx})
+            elif has_world_sys:
+                msgs.pop(0)
             inject_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             self._state.harness.on_perception_injected(snap, inject_ms)
         await self.push_frame(frame, direction)
