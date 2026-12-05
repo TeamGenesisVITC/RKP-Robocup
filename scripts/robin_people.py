@@ -126,7 +126,11 @@ class PeopleStore:
             self._conn.execute("DELETE FROM people")
             self._conn.commit()
 
-    def format_world_context(self, in_view_names: list[str] | tuple[str, ...] = ()) -> str:
+    def format_world_context(self, in_view_names: list[str] | tuple[str, ...] = (), *,
+                             camera_live: bool = False, unknown_in_view: int = 0) -> str:
+        """Known-people table. With `camera_live`, every row states whether that person is in view
+        and unrecognised faces are counted, so a known name is never implied to be the stranger
+        on camera (left implicit, the LLM binds the only known name to whoever is in the frame)."""
         people = self.all()
         if not people:
             return ""
@@ -142,7 +146,11 @@ class PeopleStore:
             bits.append(f"last seen: {p.last_seen_room}")
             if p.name.lower() in in_view:
                 bits.append("IN VIEW NOW")
+            elif camera_live:
+                bits.append("not in view")
             lines.append("- " + "; ".join(bits))
+        if camera_live and unknown_in_view > 0:
+            lines.append(f"In view now: {unknown_in_view} unrecognised person(s) (not enrolled).")
         return "\n".join(lines)
 
 

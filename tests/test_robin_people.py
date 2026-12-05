@@ -64,6 +64,9 @@ def test_format_world_context_and_reset(store):
     assert ctx.startswith("Known people (2):")
     assert "Abdur (guest_01); drinks tea; black hoodie; seated; last seen: current; IN VIEW NOW" in ctx
     assert "Charlie (guest_02); standing; last seen: current" in ctx and ctx.count("IN VIEW NOW") == 1
+    live = store.format_world_context(["abdur"], camera_live=True, unknown_in_view=1)
+    assert "Charlie (guest_02); standing; last seen: current; not in view" in live
+    assert live.count("not in view") == 1 and live.endswith("In view now: 1 unrecognised person(s) (not enrolled).")
     store.reset()
     assert store.all() == [] and store.format_world_context() == ""
 

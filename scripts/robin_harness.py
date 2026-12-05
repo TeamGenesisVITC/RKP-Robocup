@@ -281,6 +281,31 @@ def _text_of(content: object) -> str:
     return ""
 
 
+def merge_split_tool_call_messages(msgs: list[dict]) -> int:
+    """Fold a spoken preamble and its tool call back into ONE assistant turn, in place.
+
+    Pipecat's assistant aggregator stores "text, then tool call" as two consecutive assistant
+    messages: {"content": "I'll enroll you now."} + {"tool_calls": [...]}. Chat templates (Qwen3.5)
+    render that as a finished text-only turn followed by a second assistant turn, so the history
+    teaches the model that "I'll enroll you now.<|im_end|>" is a complete reply, and it copies
+    that on later turns instead of calling the tool. The OpenAI wire shape the templates
+    expect is a single message with both `content` and `tool_calls`. Idempotent; returns merges made.
+    """
+    merged = 0
+    i = 0
+    while i < len(msgs) - 1:
+        a, b = msgs[i], msgs[i + 1]
+        if (isinstance(a, dict) and isinstance(b, dict)
+                and a.get("role") == "assistant" and b.get("role") == "assistant"
+                and not a.get("tool_calls") and _text_of(a.get("content"))
+                and b.get("tool_calls") and not _text_of(b.get("content"))):
+            a["tool_calls"] = b["tool_calls"]
+            del msgs[i + 1]
+            merged += 1
+        i += 1
+    return merged
+
+
 def inject_perception_into_messages(msgs: list[dict], snap: PerceptionSnapshot, *,
                                     vision_mode: VisionMode = VisionMode.ALWAYS,
                                     inject_identity: bool = True) -> int:

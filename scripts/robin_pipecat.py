@@ -78,6 +78,7 @@ from robin_harness import (
     HarnessStateMachine,
     PerceptionSnapshot,
     inject_perception_into_messages,
+    merge_split_tool_call_messages,
 )
 from robin_people import PeopleStore, PersonRecord
 import stream_core as SC
@@ -273,7 +274,12 @@ class VisionContextInjector(FrameProcessor):
             else:
                 snap = PerceptionSnapshot()
             msgs = frame.context.get_messages()
-            world_ctx = self._people.format_world_context(in_view_names=snap.recognised_names)
+            merge_split_tool_call_messages(msgs)  # one assistant turn per "preamble + tool call"
+            world_ctx = self._people.format_world_context(
+                in_view_names=snap.recognised_names,
+                camera_live=snap.camera_open,
+                unknown_in_view=snap.unknown_count,
+            )
             if in_view_summary:  # 2+ faces: tell RKP who is left/center/right for targeted enroll_user
                 world_ctx = f"{world_ctx}. {in_view_summary}" if world_ctx else in_view_summary
             inject_perception_into_messages(
@@ -411,9 +417,13 @@ class LocalTTSService(TTSService):
 TOOL_SCHEMAS = [
     FunctionSchema(
         name="enroll_user",
-        description="Enroll the person in front of the camera under their name (and optional favorite drink), or update/correct their enrolled name or spelling.",
+        description=(
+            "Enroll the person in front of the camera under the name they told you (and optional favorite drink), "
+            "or update/correct their enrolled name or spelling. Only call this after the person has said their name "
+            "in the conversation; if they have not, ask for it instead of calling."
+        ),
         properties={
-            "name": {"type": "string", "description": "The person's name (use spelled letters if spelled out)."},
+            "name": {"type": "string", "description": "The name exactly as the person said or spelled it (use spelled letters if spelled out). Never a placeholder, pronoun, or guess."},
             "favorite_drink": {"type": "string", "description": "Optional favorite drink if mentioned."},
             "target": {"type": "string", "description": "Which person to enroll when multiple people are visible: 'closest' (default), 'left', 'right', 'center', 'unknown', or slot number like '1' or '2'."},
         },
@@ -590,7 +600,6 @@ def build_task(connection: SmallWebRTCConnection, models: SharedModels, llm_url:
             extra={
                 "extra_body": {
                     "chat_template_kwargs": {"enable_thinking": cfg.enable_thinking},
-                    "repeat_penalty": 1.12,
                     "cache_prompt": True,  # keep llama-server KV prefix hot
                     "id_slot": 0,
                 }

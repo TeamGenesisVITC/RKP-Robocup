@@ -15,6 +15,7 @@ from robin_harness import (  # noqa: E402
     TurnPhase as P,
     STALE_FRAME_MARKER,
     inject_perception_into_messages,
+    merge_split_tool_call_messages,
 )
 
 
@@ -291,3 +292,21 @@ def test_config_update_is_atomic_on_error(bad):
     with pytest.raises(ValueError):
         cfg.update(bad)
     assert cfg.to_dict() == before
+
+
+def test_merge_split_tool_call_messages_folds_preamble_into_one_turn():
+    call = {"id": "c1", "type": "function", "function": {"name": "enroll_user", "arguments": "{}"}}
+    msgs = [
+        {"role": "user", "content": "enrol me as Sam"},
+        {"role": "assistant", "content": "Sure, enrolling you now."},  # Pipecat's split shape
+        {"role": "assistant", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "actually it's Samuel"},
+        {"role": "assistant", "tool_calls": [call]},  # no preamble: left alone
+        {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+    ]
+    assert merge_split_tool_call_messages(msgs) == 1
+    assert msgs[1] == {"role": "assistant", "content": "Sure, enrolling you now.", "tool_calls": [call]}
+    assert [m["role"] for m in msgs] == ["user", "assistant", "tool", "assistant", "user", "assistant", "tool"]
+    assert merge_split_tool_call_messages(msgs) == 0  # idempotent: the merged turn has tool_calls now
