@@ -16,7 +16,7 @@ Each folder has its own README with setup and run instructions. Start with `rove
 
 ## Notes
 
-- Everything is designed to run on board, on an NVIDIA Jetson Orin NX. RKP uses no external computing devices. Numbers in the READMEs that mention a laptop are development measurements.
+- Everything is designed to run on board, on an NVIDIA Jetson Orin NX, with no external computing. We have not deployed on the Orin yet because of power-supply issues on the robot, so development and every number in the READMEs so far come from a laptop.
 
 - Model weights are not stored here. `yolo11n.pt` is downloaded by Ultralytics on first run.
 - `rover/rkp_head/README.md` documents a default hotspot password for the head controller. Change it before using the robot in public.
