@@ -1,0 +1,7 @@
+# Bearing calibration needs only the Python standard library.
+# The ICP tool needs these (numpy is required; scipy gives a fast KD-tree,
+# a brute-force fallback is built in; pyrealsense2 is needed only for real
+# D435 capture, not for --synthetic or the bearing tool).
+numpy>=1.24
+scipy>=1.10
+pyrealsense2>=2.54; platform_system == "Windows"

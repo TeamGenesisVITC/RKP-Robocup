@@ -1,0 +1,21 @@
+# Bundled BoT-SORT settings for person_follow (default tracker).
+# The values below are the ones recommended by the tracker audit; keeping the
+# file in the project means an ultralytics upgrade cannot silently change them.
+tracker_type: botsort
+track_high_thresh: 0.5
+track_low_thresh: 0.1
+new_track_thresh: 0.6
+track_buffer: 45
+match_thresh: 0.8
+fuse_score: True
+
+# Camera-motion compensation: sparse optical flow (the robust default for a
+# handheld or panning D435).
+gmc_method: sparseOptFlow
+
+# BoT-SORT ReID head stays off: appearance re-ID is handled by reid.py so the
+# status schema and target-lock behaviour do not change.
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: False
+model: auto

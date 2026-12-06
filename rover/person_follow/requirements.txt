@@ -1,0 +1,33 @@
+# Core runtime (already present on the dev machine, listed for reproducibility)
+opencv-python>=4.10,<5
+numpy>=1.26
+requests>=2.31
+
+# Optional: Intel RealSense D435 colour + aligned depth source.
+#   pip install pyrealsense2
+# pyrealsense2>=2.59
+#
+# ---------------------------------------------------------------------------
+# Optional: YOLO11n detector + ByteTrack (NOT installed by default).
+# Install CPU-only torch first on Windows (see README), then:
+#   pip install ultralytics
+#
+# ultralytics>=8.3
+# torch>=2.4
+# torchvision>=0.19
+#
+# Optional: OSNet-AIN x1.0 appearance embeddings (requires torch above).
+# torchreid does not auto-download ReID weights; fetch the MSMT17 checkpoint:
+#   pip install torchreid gdown
+#   python -c "import gdown,os; out=os.path.expanduser('~/.cache/torch/checkpoints/osnet_ain_x1_0_msmt17.pth'); os.makedirs(os.path.dirname(out),exist_ok=True); gdown.download(id='1SigwBE6mPdqiJMqhuIY4aqC7--5CsMal', output=out)"
+# torchreid>=0.2.5
+# gdown>=5.0
+#
+# Optional: RSS measurement for the memory budget (scripts/measure_rss.py):
+# psutil>=5.9
+#
+# Optional: face embeddings (requires torch above):
+#   pip install insightface onnxruntime
+# insightface>=0.7.3
+# onnxruntime>=1.17
+# ---------------------------------------------------------------------------

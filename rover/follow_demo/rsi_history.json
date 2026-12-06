@@ -1,0 +1,24 @@
+[
+ {
+  "iter": 0,
+  "score": 1.35,
+  "gains": {
+   "desired_ratio": 0.55,
+   "kp": 369.9254573139325,
+   "ki": 65.22810406920561,
+   "kd": 56.59500855147783,
+   "integral_limit": 2.5,
+   "kt": 63.88107279064455,
+   "kt_d": 9.35465041019361,
+   "deadband": 0.04851134347121619,
+   "turn_deadband": 0.12567776506077044,
+   "max_duty": 130.0,
+   "turn_scale": 0.8,
+   "slow_when_turning": 0.45,
+   "smoothing": 0.6769552900506431,
+   "stop_dist": 0.55,
+   "slow_dist": 1.2,
+   "slow_duty": 55.0
+  }
+ }
+]

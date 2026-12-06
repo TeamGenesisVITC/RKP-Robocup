@@ -1,0 +1,394 @@
+<!DOCTYPE html><html><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maintain Distance · POV Policy Demo</title>
+<style>
+  :root{--bg:#0b0d12;--panel:#141821;--line:#242b38;--txt:#e8ebf2;--mut:#8b93a5;
+        --ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--accent:#3b82f6}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
+  header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.2px}
+  header .sub{font-size:12px;color:var(--mut)}
+  .tabs{margin-left:auto;display:flex;gap:6px}
+  .tab{padding:7px 14px;border-radius:9px;border:1px solid var(--line);background:#171c26;
+       color:var(--txt);font-size:12px;font-weight:600;cursor:pointer}
+  .tab.on{background:var(--accent);border-color:var(--accent)}
+  main{display:none;height:calc(100% - 48px)}
+  main.on{display:flex}
+  #live .view{flex:1;display:flex;flex-direction:column;min-width:0;background:#000;position:relative}
+  #stream{width:100%;height:100%;object-fit:contain;cursor:crosshair;display:block}
+  #hint{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);
+        font-size:12px;color:#d5dbe8;background:rgba(0,0,0,.6);padding:6px 12px;border-radius:9px}
+  aside{width:360px;flex:none;border-left:1px solid var(--line);background:var(--panel);
+        padding:14px;overflow-y:auto;overflow-x:hidden}
+  h2{font-size:10px;letter-spacing:1px;color:var(--mut);margin:16px 0 8px;font-weight:650}
+  h2:first-child{margin-top:0}
+  #cmd{font-size:52px;font-weight:800;line-height:.95;letter-spacing:.5px;margin:2px 0 4px;
+       white-space:nowrap;overflow:hidden}
+  #cmd.flash{animation:pop .45s ease-out}
+  @keyframes pop{0%{transform:scale(1.18)}100%{transform:scale(1)}}
+  #state{font-size:14px;font-weight:600;color:var(--mut)}
+  .badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:700}
+  .b-ok{background:rgba(34,197,94,.16);color:var(--ok)}
+  .b-bad{background:rgba(239,68,68,.18);color:var(--bad)}
+  .b-warn{background:rgba(245,158,11,.16);color:var(--warn)}
+  .b-mut{background:rgba(139,147,165,.14);color:var(--mut)}
+  .gauge{position:relative;height:26px;background:#0e1219;border:1px solid var(--line);
+         border-radius:8px;margin-top:8px;overflow:hidden}
+  .band{position:absolute;top:0;bottom:0;background:rgba(34,197,94,.18);border-left:1px solid rgba(34,197,94,.5);
+        border-right:1px solid rgba(34,197,94,.5)}
+  .mark{position:absolute;top:0;bottom:0;width:3px;background:#fbbf24;box-shadow:0 0 8px #fbbf24}
+  .scale{display:flex;justify-content:space-between;font-size:10px;color:var(--mut);margin-top:2px}
+  .row{display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-top:1px solid rgba(255,255,255,.05)}
+  .row span:first-child{color:var(--mut)}
+  .duty{height:10px;background:#0e1219;border-radius:5px;margin:4px 0;overflow:hidden;border:1px solid var(--line)}
+  .duty i{display:block;height:100%;background:var(--accent);width:0%}
+  .duty.neg i{background:var(--warn)}
+  .btns{display:flex;gap:8px;margin-top:8px}
+  button{flex:1;padding:9px;border-radius:9px;border:1px solid var(--line);background:#1b2130;
+         color:var(--txt);font-size:13px;font-weight:600;cursor:pointer}
+  button.accent{background:var(--accent);border-color:var(--accent)}
+  button.danger{background:rgba(239,68,68,.15);border-color:rgba(239,68,68,.4);color:#fecaca}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  .lab{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:8px}
+  .people .row{display:flex;align-items:center;justify-content:space-between;
+       padding:4px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px}
+  .people .row button{padding:2px 10px;font-size:11px;flex:0 0 auto}
+  .note{font-size:11px;color:var(--mut);line-height:1.5}
+  #mini{width:100%;height:150px;background:#0e1219;border:1px solid var(--line);border-radius:10px;margin-top:6px}
+  #bench{display:none;flex-direction:row;height:calc(100% - 48px)}
+  #bench.on{display:flex}
+  #bench .left{flex:1;display:flex;align-items:center;justify-content:center;background:#000;min-width:0}
+  #bench video{max-width:100%;max-height:100%}
+  .pass{font-size:26px;font-weight:800}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  .cell{background:#0f141c;border:1px solid var(--line);border-radius:9px;padding:8px}
+  .cell b{display:block;font-size:18px;margin-top:2px}
+  .cell span{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.6px}
+  code{font-size:11px;color:#c9d1e0}
+</style></head>
+<body>
+<header>
+  <h1>MAINTAIN DISTANCE</h1>
+  <span class="sub">POV policy demo · no rover required</span>
+  <div class="tabs">
+    <button class="tab on" id="tabLive">LIVE</button>
+    <button class="tab" id="tabBench">BENCHMARK</button>
+  </div>
+</header>
+
+<main id="live" class="on">
+  <div class="view">
+    <img id="stream" src="/stream" alt="live person tracker">
+    <div id="hint">Click a person in the video to lock the target · Esc clears</div>
+  </div>
+  <aside>
+    <h2>POLICY OUTPUT</h2>
+    <div id="cmd">–</div>
+    <div id="state">waiting for tracker</div>
+    <div class="btns">
+      <button class="danger" id="btnClear">Clear target</button>
+    </div>
+
+    <h2>VISIBLE PEOPLE</h2>
+    <div class="btns"><button class="accent" id="followNearest">Follow nearest person</button></div>
+    <div id="people" class="people note">no people detected — stand in the camera view</div>
+    <div class="btns"><button id="lockNearest">Lock nearest person</button></div>
+
+    <h2>DISTANCE (bbox height / frame)</h2>
+    <div class="gauge" id="gauge">
+      <div class="band" id="band"></div>
+      <div class="mark" id="mark" style="left:0%"></div>
+    </div>
+    <div class="scale"><span>0</span><span id="ratioTxt">–</span><span>1.0</span></div>
+    <div class="note" id="distNote" style="margin-top:6px">estimated stand-off –</div>
+    <div class="btns"><button id="setTarget">Set target = current distance</button></div>
+
+    <h2>WHEEL DUTIES</h2>
+    <div class="note">left <b id="lTxt">0</b></div>
+    <div class="duty" id="lBar"><i></i></div>
+    <div class="note">right <b id="rTxt">0</b></div>
+    <div class="duty" id="rBar"><i></i></div>
+
+    <h2>POV / TARGET</h2>
+    <canvas id="mini" width="640" height="300"></canvas>
+
+    <h2>TUNING (fitted, not hardcoded)</h2>
+    <div class="lab"><span>desired ratio</span><b id="dRatio">0.55</b></div>
+    <input type="range" id="ratio" min="0.3" max="0.8" step="0.01" value="0.55">
+    <div class="lab"><span>max duty</span><b id="dDuty">130</b></div>
+    <input type="range" id="duty" min="40" max="180" step="5" value="130">
+    <div class="btns"><button class="accent" id="apply">Apply</button></div>
+
+    <h2>STATUS</h2>
+    <div class="row"><span>tracker</span><b id="backend">–</b></div>
+    <div class="row"><span>fps</span><b id="fps">–</b></div>
+    <div class="row"><span>LiDAR front</span><b id="lidar">–</b></div>
+    <div class="row"><span>rover</span><b id="rover">off</b></div>
+    <div class="row"><span>target</span><b id="tgt">–</b></div>
+    <div class="row"><span>command</span><b id="raw">–</b></div>
+    <div id="benchMini" class="note" style="margin-top:10px"></div>
+    <p class="note" style="margin-top:10px">
+      Policy: <code>v = -(Kp·e + Ki∫e + Kd·ė)</code>, <code>e = log(ratio/desired)</code>,
+      <code>w = Kt·x + Kt_d·ẋ</code>. Gains fitted by random search against the POV
+      benchmark; only safety limits are hardcoded.
+    </p>
+  </aside>
+</main>
+
+<main id="bench">
+  <div class="left">
+    <div style="width:100%;max-width:900px;padding:14px">
+      <canvas id="replay" width="640" height="360"
+              style="width:100%;background:#0b0d12;border-radius:10px;display:block"></canvas>
+      <div class="btns" style="margin-top:10px;align-items:center">
+        <button class="accent" id="playBtn" style="flex:0 0 90px">Pause</button>
+        <input type="range" id="seek" min="0" max="1000" value="0" style="flex:1">
+        <span id="tLabel" class="note" style="flex:0 0 64px;text-align:right">0.0 s</span>
+      </div>
+      <div class="note" style="margin-top:6px">POV replay generated by the benchmark simulation (no video codec needed).</div>
+    </div>
+  </div>
+  <aside>
+    <h2>PASS CRITERIA</h2>
+    <div id="verdict" class="pass">–</div>
+    <div class="note" id="verdictNote">loading report…</div>
+    <div class="grid" id="metrics"></div>
+
+    <h2>FITTED GAINS</h2>
+    <div id="gains" class="note"></div>
+
+    <h2>WHAT THIS IS</h2>
+    <p class="note">
+      A scripted POV person approaches, retreats, moves sideways and stops.
+      The policy sees only the bbox ratio and centre offset, exactly like the
+      live tracker, and drives a differential robot to hold the stand-off.
+      Gains are the best of 600 random controllers scored on the criteria.
+    </p>
+  </aside>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastCmd = "";
+let lastRatio = 0;
+
+function showTab(which){
+  $('live').classList.toggle('on', which==='live');
+  $('bench').classList.toggle('on', which==='bench');
+  $('tabLive').classList.toggle('on', which==='live');
+  $('tabBench').classList.toggle('on', which==='bench');
+}
+$('tabLive').onclick = ()=>showTab('live');
+$('tabBench').onclick = ()=>showTab('bench');
+
+$('stream').addEventListener('click', async e => {
+  const r = e.target.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width;
+  const y = (e.clientY - r.top) / r.height;
+  const res = await (await fetch('/api/lock', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({x, y})})).json();
+  if(!res.ok) $('hint').textContent = 'lock failed: ' + (res.error || 'no person there');
+  else $('hint').textContent = 'locked track ' + res.track_id;
+});
+$('btnClear').onclick = ()=>fetch('/api/clear', {method:'POST'});
+$('people').addEventListener('click', async e => {
+  const id = e.target && e.target.dataset ? e.target.dataset.id : null;
+  if(!id) return;
+  const r = await (await fetch('/api/lock_id', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify({id:+id})})).json();
+  $('hint').textContent = r.ok ? ('locked track ' + r.track_id) : (r.error || 'lock failed');
+});
+$('lockNearest').addEventListener('click', async () => {
+  const r = await (await fetch('/api/lock_nearest', {method:'POST'})).json();
+  $('hint').textContent = r.ok ? ('locked track ' + r.track_id) : (r.error || 'no person');
+});
+$('followNearest').addEventListener('click', async () => {
+  await fetch('/api/follow_nearest', {method:'POST'});
+  $('hint').textContent = 'looking for a person — step into the camera view';
+});
+document.addEventListener('keydown', e => { if(e.key === 'Escape') fetch('/api/clear', {method:'POST'}); });
+
+function setCmd(label, state){
+  const el = $('cmd');
+  el.textContent = label;
+  el.style.color = label==='FORWARD' ? 'var(--ok)' : label==='BACK' ? 'var(--bad)'
+                 : label==='STOP' ? 'var(--mut)' : 'var(--warn)';
+  if(label !== lastCmd){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); lastCmd = label; }
+  $('state').textContent = state;
+}
+
+function drawMini(obs, cmd){
+  const c = $('mini'), ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle = '#232a36'; ctx.lineWidth = 1;
+  for(let r=1; r<=4; r++){ ctx.beginPath(); ctx.arc(W/2, H-20, r*60, Math.PI, 0); ctx.stroke(); }
+  const d = obs.dist_est || 0;
+  const ang = (obs.ex || 0) * (Math.PI/6);           // +-30 deg
+  const px = W/2 + Math.sin(ang) * Math.min(4,d) * 60;
+  const py = H-20 - Math.cos(ang) * Math.min(4,d) * 60;
+  ctx.fillStyle = '#3b82f6';
+  ctx.beginPath(); ctx.moveTo(W/2, H-34); ctx.lineTo(W/2-10, H-12); ctx.lineTo(W/2+10, H-12); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath(); ctx.arc(px, py, 10, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#e8ebf2'; ctx.font = '13px system-ui';
+  ctx.fillText(cmd, W/2-18, H-46);
+  if(obs.dist_est) ctx.fillText('~'+obs.dist_est.toFixed(1)+' m', px+14, py+4);
+}
+
+async function poll(){
+  let s;
+  try{ s = await (await fetch('/api/state', {cache:'no-store'})).json(); }
+  catch(e){ setCmd('–','demo server offline'); return; }
+  if(!s.ok){
+    $('cmd').textContent='–'; $('state').textContent=s.error || 'tracker offline';
+    $('backend').textContent='offline'; $('tgt').textContent='–';
+    return;
+  }
+  const cmd = s.cmd, obs = s.obs, t = s.target;
+  setCmd(cmd.label, cmd.state || (t.state==='acquired' ? '' : 'CLICK A PERSON TO LOCK'));
+  $('raw').textContent = cmd.label + '  (L ' + cmd.left + ' / R ' + cmd.right + ')';
+  $('lTxt').textContent = cmd.left; $('rTxt').textContent = cmd.right;
+  const setBar = (id, v)=>{ const b=$(id); const p=Math.min(100, Math.abs(v)/180*100);
+    b.querySelector('i').style.width=p+'%'; b.classList.toggle('neg', v<0); };
+  setBar('lBar', cmd.left); setBar('rBar', cmd.right);
+
+  const ratio = obs.ratio || 0;
+  lastRatio = ratio;
+  const des = obs.desired || 0.55;
+  const half = (obs.band && obs.band[0]) || 0.05;
+  const lo = Math.max(0, des-half), hi = Math.min(1, des+half);
+  $('band').style.left = (lo*100)+'%';
+  $('band').style.width = ((hi-lo)*100)+'%';
+  $('mark').style.left = (Math.min(1,ratio)*100)+'%';
+  $('ratioTxt').textContent = 'ratio ' + ratio.toFixed(2) + ' · target ' + des.toFixed(2);
+  $('distNote').textContent = obs.dist_est ? ('estimated stand-off ' + obs.dist_est.toFixed(1) + ' m')
+                                           : 'no target in view';
+  $('backend').textContent = s.backend + ' · ' + s.fps.toFixed(1) + ' fps';
+  $('fps').textContent = s.fps.toFixed(1) + ' Hz';
+  $('tgt').textContent = t.state + (t.id!=null ? ' #'+t.id : '');
+  const ds = (s.detections || []).filter(d => d.confirmed);
+  $('people').innerHTML = ds.length ? ds.map(d =>
+    `<div class="row"><span>#${d.id} · ${(d.score ?? 0).toFixed(2)}${d.is_target ? ' · TARGET' : ''}</span>` +
+    (d.is_target ? '<span class="badge b-ok">locked</span>'
+                 : `<button data-id="${d.id}">lock</button>`) + '</div>').join('')
+    : 'no people detected — stand in the camera view';
+  $('lidar').textContent = (s.lidar && s.lidar.ok && s.lidar.front != null)
+    ? s.lidar.front.toFixed(2) + ' m' : 'n/a';
+  $('rover').textContent = s.rover
+    ? (s.rover.ok ? 'driving' : (s.rover.url ? 'no link' : 'off')) : 'off';
+  drawMini(obs, cmd.label);
+}
+
+async function loadBench(){
+  try{
+    const r = await (await fetch('/api/report', {cache:'no-store'})).json();
+    const m = r.metrics || {}, g = r.gains || {};
+    const pass = !!m.pass;
+    $('verdict').textContent = pass ? 'PASS' : 'FAIL';
+    $('verdict').style.color = pass ? 'var(--ok)' : 'var(--bad)';
+    $('verdictNote').textContent = pass
+      ? 'The fitted policy holds the stand-off through approach, retreat, lateral motion and stop.'
+      : 'Policy did not meet the criteria; re-tune.';
+    const cells = [
+      ['in band', (m.in_band*100||0).toFixed(0)+'%'],
+      ['min dist', (m.min_dist??0).toFixed(2)+' m'],
+      ['max dist', (m.max_dist??0).toFixed(2)+' m'],
+      ['in FOV', ((m.fov??0)*100).toFixed(0)+'%'],
+      ['flips', m.flips ?? '–'],
+      ['fitness', (m.fitness??0).toFixed(2)],
+    ];
+    $('metrics').innerHTML = cells.map(c=>`<div class="cell"><span>${c[0]}</span><b>${c[1]}</b></div>`).join('');
+    $('gains').innerHTML = Object.entries({
+      kp:g.kp, ki:g.ki, kd:g.kd, kt:g.kt, kt_d:g.kt_d,
+      deadband:g.deadband, desired_ratio:g.desired_ratio, max_duty:g.max_duty
+    }).map(([k,v])=>`${k} = ${(+v).toFixed(3)}`).join('<br>');
+    $('benchMini').textContent = pass
+      ? ('benchmark: PASS · in-band ' + ((m.in_band||0)*100).toFixed(0) + '%')
+      : 'benchmark: FAIL';
+    $('ratio').value = g.desired_ratio || 0.55;
+    $('duty').value = g.max_duty || 130;
+    $('dRatio').textContent = (+($('ratio').value)).toFixed(2);
+    $('dDuty').textContent = $('duty').value;
+  }catch(e){ $('verdict').textContent='NO REPORT'; }
+}
+
+async function applyGains(){
+  await fetch('/api/gains', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({desired_ratio:+$('ratio').value, max_duty:+$('duty').value})});
+}
+$('apply').onclick = applyGains;
+$('setTarget').onclick = async () => {
+  if(!lastRatio) return;
+  const d = Math.max(0.30, Math.min(0.80, lastRatio));
+  await fetch('/api/gains', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({desired_ratio: d})});
+  $('ratio').value = d;
+  $('dRatio').textContent = d.toFixed(2);
+};
+['ratio','duty'].forEach(id => $(id).addEventListener('input', ()=>{
+  $('dRatio').textContent = (+$('ratio').value).toFixed(2);
+  $('dDuty').textContent = $('duty').value;
+}));
+
+setInterval(poll, 100);
+poll();
+loadBench();
+
+// ---- benchmark replay (canvas, no video codec needed) --------------------
+let replay = [], ridx = 0, playing = true;
+
+function drawReplay(r){
+  const c = document.getElementById('replay'), ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.fillStyle = '#1b1e24'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#2b2f38'; ctx.fillRect(0, H*0.55, W, H*0.45);
+  ctx.strokeStyle = '#3c414d'; ctx.beginPath(); ctx.moveTo(0, H*0.55); ctx.lineTo(W, H*0.55); ctx.stroke();
+  const bh = Math.min(H*1.2, r.ratio*H), bw = Math.max(10, bh*0.34);
+  const cx = W/2 - Math.tan(Math.max(-1.2, Math.min(1.2, r.bearing)))/Math.tan(Math.PI/6)*W/2;
+  const cy = Math.floor(H*0.86), y1 = cy - bh;
+  ctx.fillStyle = '#2563eb'; ctx.fillRect(cx-bw/2, y1, bw, bh);
+  ctx.strokeStyle = '#93c5fd'; ctx.lineWidth = 2; ctx.strokeRect(cx-bw/2, y1, bw, bh);
+  ctx.fillStyle = '#60a5fa'; ctx.beginPath(); ctx.arc(cx, y1, Math.max(5, bw/3), 0, Math.PI*2); ctx.fill();
+  const col = r.cmd==='FORWARD' ? '#22c55e' : r.cmd==='BACK' ? '#ef4444'
+            : r.cmd==='STOP' ? '#9ca3af' : '#f59e0b';
+  ctx.fillStyle = col; ctx.font = '700 46px system-ui'; ctx.fillText(r.cmd, 18, 54);
+  ctx.fillStyle = '#e5e7eb'; ctx.font = '15px system-ui'; ctx.fillText(r.state, 20, 82);
+  ctx.fillStyle = '#9ca3af'; ctx.font = '14px system-ui'; ctx.fillText('l '+r.l+'   r '+r.r, 20, 106);
+  const bx0 = 20, bx1 = 360, by = H-30;
+  ctx.fillStyle = '#3a3f4a'; ctx.fillRect(bx0, by, bx1-bx0, 10);
+  ctx.fillStyle = 'rgba(34,197,94,.35)';
+  ctx.fillRect(bx0 + (1.5/5)*(bx1-bx0), by, ((2.7-1.5)/5)*(bx1-bx0), 10);
+  const dp = bx0 + Math.min(5, r.dist)/5*(bx1-bx0);
+  ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(dp, by+5, 6, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#e5e7eb'; ctx.font = '14px system-ui';
+  ctx.fillText(r.dist.toFixed(1)+' m', bx1+8, by+11);
+  ctx.fillStyle = '#6b7280'; ctx.font = '13px system-ui';
+  ctx.fillText('POV benchmark  t='+r.t.toFixed(1)+'s', W-220, 24);
+}
+
+function seekTo(i){
+  if(!replay.length) return;
+  ridx = ((i % replay.length) + replay.length) % replay.length;
+  drawReplay(replay[ridx]);
+  document.getElementById('seek').value = Math.round(ridx/(replay.length-1)*1000);
+  document.getElementById('tLabel').textContent = replay[ridx].t.toFixed(1)+' s';
+}
+
+async function loadReplay(){
+  try{ replay = await (await fetch('/api/replay', {cache:'no-store'})).json(); seekTo(0); }
+  catch(e){}
+}
+
+document.getElementById('playBtn').onclick = () => {
+  playing = !playing;
+  document.getElementById('playBtn').textContent = playing ? 'Pause' : 'Play';
+};
+document.getElementById('seek').oninput = e =>
+  seekTo(Math.round(e.target.value/1000*(replay.length-1)));
+setInterval(() => { if(playing && replay.length) seekTo(ridx+1); }, 50);
+loadReplay();
+</script></body></html>

@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RKP · Fusion Core</title>
+<style>
+  :root{
+    --bg:#070a0f; --panel:#10151d; --panel2:#151c27; --line:#232b38;
+    --txt:#e8edf5; --muted:#8b96a8; --dim:#5d6778;
+    --accent:#35e0c0; --blue:#4f8cff; --amber:#f5a623; --red:#ff5d6c;
+    --violet:#b78cff; --ok:#35d07f;
+  }
+  *{box-sizing:border-box}
+  html,body{min-height:100%}
+  body{margin:0;background:
+      radial-gradient(1100px 600px at 18% -10%, #102033 0%, transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, #151327 0%, transparent 55%),
+      var(--bg);
+    color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:14px;line-height:1.35}
+  .mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+        font-variant-numeric:tabular-nums}
+  header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;
+         padding:11px 18px;background:rgba(7,10,15,.88);border-bottom:1px solid var(--line);
+         backdrop-filter:blur(8px)}
+  .brand{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
+  .brand b{letter-spacing:.14em;font-size:13px}
+  .brand span{color:var(--muted);font-size:11px;letter-spacing:.08em}
+  .spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:999px;
+        border:1px solid var(--line);background:var(--panel);font-size:12px;font-weight:600;
+        letter-spacing:.03em}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 3px rgba(255,255,255,.03)}
+  .dot.ok{background:var(--ok);box-shadow:0 0 9px var(--ok)}
+  .dot.warn{background:var(--amber);box-shadow:0 0 9px var(--amber)}
+  .dot.bad{background:var(--red);box-shadow:0 0 9px var(--red)}
+  .clock{font-size:12px;color:var(--muted)}
+  main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(380px,.75fr);
+       gap:14px;padding:14px;max-width:1780px;margin:0 auto;align-items:start}
+  .col{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .panel{background:linear-gradient(180deg,rgba(21,28,39,.92),rgba(16,21,29,.92));
+         border:1px solid var(--line);border-radius:14px;overflow:hidden;
+         box-shadow:0 12px 34px rgba(0,0,0,.22)}
+  .phead{display:flex;align-items:center;gap:10px;padding:10px 13px;border-bottom:1px solid var(--line);
+         background:rgba(10,14,20,.35)}
+  .phead h2{margin:0;font-size:11px;letter-spacing:.15em;color:var(--muted);font-weight:700}
+  .phead .right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:11px;color:var(--muted)}
+  .pbody{padding:13px}
+  /* camera */
+  .camwrap{position:relative;background:
+      radial-gradient(circle at 50% 50%,#050a12 0%,#02040a 70%);
+      width:100%;height:clamp(240px,32vw,360px);overflow:hidden}
+  #camStream{width:100%;height:100%;object-fit:contain;display:block}
+  .camoff{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+          justify-content:center;gap:8px;color:var(--muted);background:
+          repeating-linear-gradient(45deg,#070b12,#070b12 12px,#0a0f18 12px,#0a0f18 24px)}
+  .camoff b{color:var(--txt);letter-spacing:.08em;font-size:13px}
+  .camoff small{font-size:11px}
+  .camoff[hidden]{display:none}
+  .camfooter{display:flex;flex-wrap:wrap;gap:8px 16px;padding:9px 13px;border-top:1px solid var(--line);
+             font-size:11px;color:var(--muted)}
+  .camfooter b{color:var(--txt);font-weight:600}
+  /* command */
+  .commandPanel{padding:14px}
+  .stateRow{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .stateTag{font-weight:800;letter-spacing:.06em;font-size:12px;padding:4px 10px;border-radius:7px;
+            border:1px solid currentColor}
+  .cmd{font-size:clamp(44px,6vw,74px);font-weight:900;letter-spacing:-.02em;line-height:1;
+       margin:6px 0 4px;text-align:center;color:var(--txt)}
+  .cmd.FORWARD{color:var(--accent);text-shadow:0 0 26px rgba(53,224,192,.3)}
+  .cmd.BACK{color:var(--amber);text-shadow:0 0 26px rgba(245,166,35,.25)}
+  .cmd.LEFT,.cmd.RIGHT{color:var(--blue);text-shadow:0 0 26px rgba(79,140,255,.25)}
+  .cmd.SEARCH{color:var(--violet);text-shadow:0 0 26px rgba(183,140,255,.25)}
+  .cmd.STOP{color:var(--muted)}
+  .phase{text-align:center;font-size:11px;letter-spacing:.12em;color:var(--muted);min-height:16px}
+  .duties{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:13px}
+  .duty{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+  .duty .lab{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.12em;color:var(--muted)}
+  .duty .val{font-size:22px;font-weight:800;margin-top:3px}
+  .bar{position:relative;height:7px;margin-top:7px;border-radius:4px;background:#0a0e15;overflow:hidden}
+  .bar:before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#2a3342}
+  .bar i{position:absolute;top:0;bottom:0;background:currentColor;opacity:.85;border-radius:3px}
+  .duty.L{color:var(--accent)} .duty.R{color:var(--blue)}
+  /* metrics */
+  .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:12px}
+  .metric{background:rgba(0,0,0,.16);border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-width:0}
+  .metric .k{font-size:10px;letter-spacing:.11em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .metric .v{font-size:20px;font-weight:800;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .metric .s{font-size:10px;color:var(--dim);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* controls */
+  .controls{padding:12px;display:flex;flex-direction:column;gap:10px}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap}
+  button{font:inherit;color:var(--txt);background:#19212d;border:1px solid #2c3747;border-radius:9px;
+         padding:8px 12px;cursor:pointer;font-weight:600;font-size:12.5px;transition:.12s}
+  button:hover{border-color:#40506a;background:#1e2837}
+  button:active{transform:translateY(1px)}
+  button.primary{background:rgba(53,224,192,.13);border-color:rgba(53,224,192,.5);color:var(--accent)}
+  button.danger{background:rgba(255,93,108,.1);border-color:rgba(255,93,108,.4);color:var(--red)}
+  button.ghost{background:transparent}
+  button.small{padding:5px 9px;font-size:11px}
+  button.active{background:rgba(79,140,255,.18);border-color:rgba(79,140,255,.65);color:#bcd2ff}
+  .field{display:flex;align-items:center;gap:8px}
+  .field label{font-size:10px;letter-spacing:.1em;color:var(--muted);min-width:88px}
+  input[type=text],input[type=number]{background:#0a0f16;border:1px solid #2a3444;color:var(--txt);
+        border-radius:8px;padding:7px 9px;font:inherit;font-size:12px;min-width:0;flex:1;font-family:ui-monospace,Consolas,monospace}
+  input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 2px rgba(79,140,255,.15)}
+  .seg{display:flex;border:1px solid #2a3444;border-radius:9px;overflow:hidden}
+  .seg button{border:0;border-radius:0;flex:1;background:transparent;padding:7px 10px}
+  .seg button.active{background:rgba(79,140,255,.2);color:#cfe0ff}
+  .note{font-size:10.5px;color:var(--dim);line-height:1.45}
+  .note b{color:var(--muted)}
+  .divider{height:1px;background:var(--line);margin:2px 0}
+  /* sources */
+  .sources{display:flex;flex-direction:column;gap:9px}
+  .sourceRow{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;align-items:center}
+  .sourceRow label{font-size:10px;letter-spacing:.1em;color:var(--muted)}
+  /* resources */
+  .res{padding:12px;display:flex;flex-direction:column;gap:10px}
+  .resRow .top{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-bottom:4px}
+  .resRow .top b{color:var(--txt);font-weight:700}
+  .resBar{height:8px;background:#0a0e15;border:1px solid #1e2735;border-radius:4px;overflow:hidden}
+  .resBar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#2bb5ff);width:0%}
+  .resBar.warn i{background:linear-gradient(90deg,var(--amber),#ff7b54)}
+  .fpsGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .fpsBox{background:rgba(0,0,0,.16);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+  .fpsBox .k{font-size:9px;letter-spacing:.1em;color:var(--muted)}
+  .fpsBox .v{font-size:16px;font-weight:800;margin-top:1px}
+  .spark{width:100%;height:38px;display:block;margin-top:2px}
+  .procList{display:flex;flex-wrap:wrap;gap:5px 10px;font-size:10px;color:var(--dim)}
+  /* lidar */
+  .lidarWrap{position:relative;background:radial-gradient(circle at 50% 48%,#0b1420 0%,#060a10 68%);
+             padding:8px}
+  #lidarCanvas{width:100%;height:auto;display:block;aspect-ratio:1/1;border-radius:9px}
+  .lidarTag{position:absolute;left:14px;bottom:12px;font-size:10px;color:var(--dim);
+            background:rgba(5,8,13,.7);border:1px solid var(--line);border-radius:6px;padding:3px 7px}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;padding:8px 13px;border-top:1px solid var(--line);
+          font-size:10px;color:var(--muted)}
+  .legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+  footer{padding:8px 18px 20px;text-align:center;color:var(--dim);font-size:10.5px}
+  .toast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:380px;padding:10px 14px;
+         border-radius:10px;border:1px solid var(--line);background:#141b26;color:var(--txt);
+         box-shadow:0 14px 40px rgba(0,0,0,.4);font-size:12px;opacity:0;transform:translateY(8px);
+         transition:.18s;pointer-events:none}
+  .toast.show{opacity:1;transform:none}
+  .toast.err{border-color:rgba(255,93,108,.55)}
+  @media (max-width:1080px){
+    main{grid-template-columns:1fr}
+    .camwrap{max-height:380px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>RKP · FUSION CORE</b><span>D435 identity / metric + L2 360 anti-occlusion</span></div>
+  <div class="spacer"></div>
+  <span class="pill" id="fusionPill"><span class="dot" id="fusionDot"></span><span id="fusionState">LOST</span></span>
+  <span class="pill" id="camPill"><span class="dot" id="camDot"></span><span id="camState">CAM --</span></span>
+  <span class="pill" id="lidarPill"><span class="dot" id="lidarDot"></span><span id="lidarState">LIDAR --</span></span>
+  <span class="clock mono" id="clock">--:--:--</span>
+</header>
+
+<main>
+  <div class="col">
+    <section class="panel">
+      <div class="phead">
+        <h2>CAMERA · D435</h2>
+        <div class="right"><span id="camFps">-- fps</span><span id="camFrame">--</span><span id="camDepth">depth --</span></div>
+      </div>
+      <div class="camwrap">
+        <img id="camStream" src="/stream" alt="camera stream">
+        <div class="camoff" id="camOff" hidden>
+          <b>CAMERA SIGNAL LOST</b>
+          <small id="camOffMsg">retrying /stream …</small>
+        </div>
+      </div>
+      <div class="camfooter">
+        <span>source <b id="camKind">--</b></span>
+        <span>track <b id="camTrack">--</b></span>
+        <span>age <b id="camAge">--</b></span>
+        <span>detections <b id="camDets">--</b></span>
+        <span>depth <b id="camDepth2">--</b></span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="phead">
+        <h2>LIDAR · 360 TOP-DOWN</h2>
+        <div class="right"><span id="lidarMeta">--</span></div>
+      </div>
+      <div class="lidarWrap">
+        <canvas id="lidarCanvas" width="680" height="680"></canvas>
+        <div class="lidarTag" id="lidarTag">forward ▲ · 12 m</div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#35e0c0"></i>scan</span>
+        <span><i style="background:#f5a623"></i>cluster</span>
+        <span><i style="background:#b78cff"></i>fused target</span>
+        <span><i style="background:#4f8cff"></i>front sector</span>
+        <span><i style="background:#ff5d6c"></i>last bearing</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel">
+      <div class="commandPanel">
+        <div class="stateRow">
+          <span class="stateTag" id="fusionTag">LOST</span>
+          <span class="note" id="fusionReason">waiting for camera target</span>
+        </div>
+        <div class="cmd STOP" id="command">STOP</div>
+        <div class="phase mono" id="phase">LOST</div>
+        <div class="duties">
+          <div class="duty L">
+            <div class="lab"><span>LEFT</span><span class="mono" id="dutyLSign">--</span></div>
+            <div class="val mono" id="dutyL">0</div>
+            <div class="bar"><i id="barL"></i></div>
+          </div>
+          <div class="duty R">
+            <div class="lab"><span>RIGHT</span><span class="mono" id="dutyRSign">--</span></div>
+            <div class="val mono" id="dutyR">0</div>
+            <div class="bar"><i id="barR"></i></div>
+          </div>
+        </div>
+        <div class="note" id="roverLine" style="margin-top:10px">rover output disabled (safe)</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="metrics">
+        <div class="metric"><div class="k">DISTANCE</div><div class="v mono" id="mDist">--</div><div class="s" id="mDistSrc">no fused target</div></div>
+        <div class="metric"><div class="k">BEARING</div><div class="v mono" id="mBear">--</div><div class="s">+ right / − left</div></div>
+        <div class="metric"><div class="k">FRONT CLEARANCE</div><div class="v mono" id="mFront">--</div><div class="s" id="mFrontS">sector ±30°</div></div>
+        <div class="metric"><div class="k">TARGET TRACK</div><div class="v mono" id="mTrack">--</div><div class="s" id="mTrackS">camera track id</div></div>
+        <div class="metric"><div class="k">OCCLUSION</div><div class="v mono" id="mOccl">--</div><div class="s" id="mOcclS">0 / 3 s</div></div>
+        <div class="metric"><div class="k">ASSOCIATION</div><div class="v mono" id="mAssoc">--</div><div class="s" id="mAssocS">camera ↔ lidar</div></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="phead"><h2>CONTROL</h2><div class="right"><span id="modeActive">metric</span></div></div>
+      <div class="controls">
+        <div class="btnrow">
+          <button class="primary" id="followBtn">Follow nearest</button>
+          <button class="danger" id="clearBtn">Clear</button>
+        </div>
+        <div class="field">
+          <label>DESIRED DIST</label>
+          <input type="number" id="desiredInput" min="0.30" max="8.0" step="0.05" value="1.5">
+          <span class="note">m</span>
+          <button class="small" id="desiredBtn">Set</button>
+        </div>
+        <div class="field">
+          <label>MODE</label>
+          <div class="seg" style="flex:1">
+            <button id="modeMetric" class="active">metric (depth)</button>
+            <button id="modeRatio">ratio (bbox)</button>
+          </div>
+        </div>
+        <div class="note" id="modeNote">metric uses target.distance_m; ratio is the bbox-height fallback.</div>
+        <div class="divider"></div>
+        <div class="field">
+          <label>LIDAR YAW</label>
+          <input type="number" id="yawInput" min="-180" max="180" step="0.1" value="0">
+          <span class="note">deg</span>
+          <button class="small" id="yawBtn">Set</button>
+        </div>
+        <div class="note">Positive yaw = LiDAR frame rotated CCW/left relative to the camera. Writes <b>extrinsics.json</b>; hot-reloaded with no restart.</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="phead"><h2>SOURCES · RUNTIME</h2><div class="right"><span id="sourceState">live</span></div></div>
+      <div class="pbody sources">
+        <div class="sourceRow"><label>CAMERA</label><input type="text" id="cameraUrl" spellcheck="false"></div>
+        <div class="sourceRow"><label>LIDAR</label><input type="text" id="lidarUrl" spellcheck="false"></div>
+        <div class="btnrow">
+          <button class="small primary" id="sourcesBtn">Apply sources</button>
+          <button class="small" id="presetLive">Live 8099/8098</button>
+          <button class="small" id="presetSim">Sim 8095/8094</button>
+        </div>
+        <div class="note">Switch the fusion inputs without restarting. Changing a source resets the fused track so old and new sensor data are never mixed.</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="phead"><h2>LIVE MEMORY / FPS</h2><div class="right"><span id="resState">--</span></div></div>
+      <div class="res">
+        <div class="resRow">
+          <div class="top"><span>fusion process RSS</span><b class="mono" id="rssFusion">-- MB</b></div>
+          <div class="resBar" id="rssFusionBarWrap"><i id="rssFusionBar"></i></div>
+        </div>
+        <div class="resRow">
+          <div class="top"><span>whole stack (tracker + bridge + fusion)</span><b class="mono" id="rssStack">-- MB</b></div>
+          <div class="resBar" id="rssStackBarWrap"><i id="rssStackBar"></i></div>
+        </div>
+        <div class="fpsGrid">
+          <div class="fpsBox"><div class="k">CAMERA</div><div class="v mono" id="fpsCam">--</div></div>
+          <div class="fpsBox"><div class="k">FUSION TICK</div><div class="v mono" id="fpsFusion">--</div></div>
+          <div class="fpsBox"><div class="k">LIDAR</div><div class="v mono" id="fpsLidar">--</div></div>
+        </div>
+        <canvas class="spark" id="sparkRss" width="560" height="76"></canvas>
+        <div class="procList" id="procList">--</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  Fusion core 8096 · camera and LiDAR are read-only inputs · motor output exists only with
+  <span class="mono">--rover</span> and a fused track · policy imported from follow_demo/policy.py
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("lidarCanvas");
+const ctx = canvas.getContext("2d");
+let S = null;
+let lastScan = null;
+let lastScanAt = 0;
+let histRss = [];
+let histFps = [];
+let renderCount = 0;
+let camRetry = null;
+let toastTimer = null;
+
+function clamp(x, a, b){ return x < a ? a : x > b ? b : x; }
+function fmt(x, n=2){ return (x === null || x === undefined || Number.isNaN(x)) ? "--" : Number(x).toFixed(n); }
+function fmtInt(x){ return (x === null || x === undefined) ? "--" : String(Math.round(x)); }
+function signed(x){ const v = Math.round(x); return v > 0 ? "+" + v : String(v); }
+function stateClass(st){
+  if (st === "CAMERA+LIDAR") return "ok";
+  if (st === "CAMERA") return "ok";
+  if (st === "LIDAR_ONLY") return "warn";
+  return "bad";
+}
+function stateColor(st){
+  if (st === "CAMERA+LIDAR" || st === "CAMERA") return "#35e0c0";
+  if (st === "LIDAR_ONLY") return "#f5a623";
+  return "#ff5d6c";
+}
+
+function toast(msg, err=false){
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (err ? " err" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 3400);
+}
+
+async function post(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                              body:JSON.stringify(body || {})});
+  let data = {};
+  try { data = await r.json(); } catch(e){ data = {ok:false, error:"bad response"}; }
+  if (!r.ok || data.ok === false) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+async function poll(){
+  try {
+    const r = await fetch("/api/state", {cache:"no-store"});
+    const s = await r.json();
+    S = s;
+    render(s);
+    $("clock").textContent = new Date().toLocaleTimeString();
+  } catch(e){
+    $("fusionDot").className = "dot bad";
+    $("fusionState").textContent = "DASHBOARD OFFLINE";
+    $("camOff").hidden = false;
+    $("camOffMsg").textContent = "cannot reach fusion server";
+  } finally {
+    setTimeout(poll, 100);
+  }
+}
+
+function render(s){
+  const f = s.fusion || {};
+  const c = s.control || {};
+  const cam = s.camera || {};
+  const lid = s.lidar || {};
+  const st = f.state || "LOST";
+  const hasTrack = !!f.has_track;
+
+  // header
+  $("fusionDot").className = "dot " + stateClass(st);
+  $("fusionState").textContent = st;
+  $("camDot").className = "dot " + (cam.ok && cam.fresh ? "ok" : (cam.error ? "bad" : "warn"));
+  $("camState").textContent = "CAM " + (cam.ok && cam.fresh ? "LIVE" : (cam.error ? "ERR" : "STALE"));
+  $("lidarDot").className = "dot " + (lid.ok && lid.fresh ? "ok" : (lid.error ? "bad" : "warn"));
+  $("lidarState").textContent = "LIDAR " + (lid.ok && lid.fresh ? "LIVE" : (lid.error ? "ERR" : "STALE"));
+
+  // command
+  const cmd = c.command || "STOP";
+  $("command").textContent = cmd;
+  $("command").className = "cmd " + cmd;
+  $("phase").textContent = (c.phase || "--") + (c.fallback_reason ? "  ·  fallback: " + c.fallback_reason : "");
+  $("fusionTag").textContent = st;
+  $("fusionTag").style.color = stateColor(st);
+  $("fusionReason").textContent = f.reason || "--";
+  const L = c.left || 0, R = c.right || 0;
+  $("dutyL").textContent = L;
+  $("dutyR").textContent = R;
+  $("dutyLSign").textContent = signed(L);
+  $("dutyRSign").textContent = signed(R);
+  dutyBar("barL", L);
+  dutyBar("barR", R);
+
+  // metrics
+  $("mDist").textContent = (f.distance_m == null) ? "--" : fmt(f.distance_m) + " m";
+  $("mDistSrc").textContent = f.distance_src ? ("source: " + f.distance_src) : "no fused target";
+  $("mBear").textContent = (f.bearing_deg == null) ? "--" : signed(f.bearing_deg) + "°";
+  $("mFront").textContent = (lid.front_m == null) ? "--" : fmt(lid.front_m) + " m";
+  $("mFrontS").textContent = "sector ±" + fmt(lid.front_sector_deg || s.config?.front_sector_deg || 30, 0) + "° · " + fmtInt(lid.front_points) + " pts";
+  $("mTrack").textContent = (f.track_id == null ? "--" : "#" + f.track_id);
+  $("mTrackS").textContent = f.target_cluster_id == null ? "camera track id" : ("lidar cluster #" + f.target_cluster_id);
+  $("mOccl").textContent = (f.occlusion_age_s == null) ? "--" : fmt(f.occlusion_age_s, 1) + " s";
+  $("mOcclS").textContent = fmt(f.occlusion_age_s || 0, 1) + " / " + fmt(f.occlusion_timeout_s || 3, 1) + " s";
+  const assoc = f.association || {};
+  $("mAssoc").textContent = assoc.range_gated ? "RANGE" : (assoc.angle_candidates ? "ANGLE" : "--");
+  $("mAssocS").textContent = "gate " + fmt(assoc.gate_deg || 25, 0) + "° / " + fmt(assoc.gate_m || 1.2, 1) + "m";
+
+  // mode / settings
+  const requested = c.requested_mode || "metric";
+  $("modeMetric").classList.toggle("active", requested === "metric");
+  $("modeRatio").classList.toggle("active", requested === "ratio");
+  $("modeActive").textContent = "active: " + (c.active_mode || requested);
+  $("modeNote").textContent = c.fallback_reason
+    ? ("fallback active: " + c.fallback_reason + " (metric needs target.distance_m / LiDAR range)")
+    : (requested === "metric"
+        ? "metric: log(distance) loop with desired " + fmt(c.desired_distance_m || 1.5) + " m."
+        : "ratio: bbox-height proxy with desired ratio " + fmt(c.desired_ratio || 0.55, 2) + ".");
+  if (document.activeElement !== $("desiredInput")) {
+    $("desiredInput").value = fmt(c.desired_distance_m || 1.5, 2);
+  }
+
+  // camera footer
+  const src = cam.source || {};
+  $("camKind").textContent = src.describe || src.kind || "--";
+  $("camTrack").textContent = cam.track_id == null ? "--" : "#" + cam.track_id;
+  $("camAge").textContent = cam.age_s == null ? "--" : fmt(cam.age_s, 2) + " s";
+  $("camDets").textContent = (cam.detections || []).length;
+  $("camFps").textContent = fmt(cam.fps || 0, 1) + " fps";
+  $("camFrame").textContent = cam.frame ? (cam.frame[0] + "×" + cam.frame[1]) : "--";
+  $("camDepth").textContent = "depth " + (cam.depth_available ? "ok" : "no");
+  $("camDepth2").textContent = cam.distance_src ? cam.distance_src : (cam.depth_available ? "available" : "unavailable");
+  $("camOff").hidden = !!(cam.ok && cam.fresh);
+  if (!(cam.ok && cam.fresh)) {
+    $("camOffMsg").textContent = cam.error || "tracker not reachable · retrying /stream";
+  }
+
+  // lidar
+  $("lidarMeta").textContent = (lid.hz ? fmt(lid.hz, 1) + " Hz · " : "") +
+    "seq " + fmtInt(lid.seq) + " · " + (lid.clusters || []).length + " clusters" +
+    (lid.calibrated ? " · calibrated" : "");
+  $("lidarTag").textContent = "forward ▲ · " + fmt(lid.scan?.range_max || 12, 0) + " m · yaw " +
+    fmt(s.extrinsics?.yaw_offset_deg || 0, 1) + "°";
+
+  // rover
+  const rv = s.rover || {};
+  if (!rv.enabled) {
+    $("roverLine").textContent = "rover output disabled (safe) · no motor commands";
+  } else if (rv.sending && hasTrack) {
+    $("roverLine").textContent = "ROVER ARMED · 10 Hz /drive only while a track exists · sent " + fmtInt(rv.sent);
+  } else {
+    $("roverLine").textContent = "rover idle (no fused track; dead-man will stop) · sent " + fmtInt(rv.sent);
+  }
+  $("roverLine").style.color = rv.enabled ? (rv.sending ? "#f5a623" : "#8b96a8") : "#5d6778";
+
+  // sources
+  if (document.activeElement !== $("cameraUrl")) $("cameraUrl").value = s.sources?.camera_url || "";
+  if (document.activeElement !== $("lidarUrl")) $("lidarUrl").value = s.sources?.lidar_url || "";
+  const sim = (s.sources?.camera_url || "").includes(":8095") || (s.sources?.lidar_url || "").includes(":8094");
+  $("sourceState").textContent = sim ? "simulator" : "live";
+  $("sourceState").style.color = sim ? "#b78cff" : "#8b96a8";
+
+  // extrinsics
+  if (document.activeElement !== $("yawInput")) {
+    $("yawInput").value = fmt(s.extrinsics?.yaw_offset_deg || 0, 1);
+  }
+
+  // resources
+  const res = s.resources || {};
+  $("rssFusion").textContent = res.fusion_rss_mb == null ? "-- MB" : fmt(res.fusion_rss_mb, 1) + " MB";
+  $("rssStack").textContent = res.stack_rss_mb == null ? "-- MB" : fmt(res.stack_rss_mb, 1) + " MB";
+  setBar("rssFusionBar", "rssFusionBarWrap", res.fusion_rss_mb, res.fusion_limit_mb || 200);
+  setBar("rssStackBar", "rssStackBarWrap", res.stack_rss_mb, res.stack_limit_mb || 4096);
+  $("resState").textContent = res.error ? res.error :
+    ((res.fusion_under_limit === false || res.stack_under_limit === false) ? "OVER LIMIT" : "within budget");
+  $("resState").style.color = (res.fusion_under_limit === false || res.stack_under_limit === false)
+    ? "#ff5d6c" : "#8b96a8";
+  $("fpsCam").textContent = fmt(cam.fps || 0, 1);
+  $("fpsFusion").textContent = fmt(s.engine_hz || 0, 1);
+  $("fpsLidar").textContent = fmt(lid.hz || 0, 1);
+  const procs = res.processes || [];
+  $("procList").innerHTML = procs.length
+    ? procs.map(p => `<span>${escapeHtml(p.name)}:${p.pid} <b class="mono">${fmt(p.rss_mb,1)} MB</b></span>`).join("")
+    : "no process tree data";
+
+  if (renderCount++ % 5 === 0) {
+    if (res.fusion_rss_mb != null) { histRss.push(res.fusion_rss_mb); if (histRss.length > 90) histRss.shift(); }
+    if (s.engine_hz != null) { histFps.push(s.engine_hz); if (histFps.length > 90) histFps.shift(); }
+  }
+  drawSpark($("sparkRss"), histRss, "#35e0c0", 0, Math.max(80, ...histRss, 5));
+
+  // canvas
+  if (lid.scan) { lastScan = lid.scan; lastScanAt = performance.now(); }
+  drawLidar(s, lid);
+}
+
+function dutyBar(id, v){
+  const el = $(id);
+  const pct = clamp(Math.abs(v) / 180, 0, 1) * 50;
+  if (v >= 0) { el.style.left = "50%"; el.style.width = pct + "%"; }
+  else { el.style.left = (50 - pct) + "%"; el.style.width = pct + "%"; }
+}
+
+function setBar(barId, wrapId, value, limit){
+  const el = $(barId), wrap = $(wrapId);
+  const pct = (value == null || !limit) ? 0 : clamp(value / limit, 0, 1) * 100;
+  el.style.width = pct.toFixed(1) + "%";
+  wrap.classList.toggle("warn", pct >= 80);
+}
+
+function drawSpark(cv, vals, color, min, max){
+  const g = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  g.clearRect(0,0,W,H);
+  g.strokeStyle = "rgba(139,150,168,.18)"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0,H-1); g.lineTo(W,H-1); g.stroke();
+  if (vals.length < 2) return;
+  const span = Math.max(1e-6, max - min);
+  g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
+  vals.forEach((v,i) => {
+    const x = (i / (vals.length - 1)) * W;
+    const y = H - 4 - clamp((v - min) / span, 0, 1) * (H - 8);
+    if (i === 0) g.moveTo(x,y); else g.lineTo(x,y);
+  });
+  g.stroke();
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+
+function drawLidar(s, lid){
+  const W = canvas.width, H = canvas.height;
+  const cx = W/2, cy = H/2;
+  const maxR = Math.max(2, Number(lid.scan?.range_max || lastScan?.range_max || 12));
+  const scale = (W/2 - 42) / maxR;
+  ctx.clearRect(0,0,W,H);
+
+  // rings
+  ctx.lineWidth = 1;
+  ctx.font = "16px ui-monospace, Consolas, monospace";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const rings = [1,2,5,10].filter(r => r <= maxR);
+  rings.forEach(r => {
+    ctx.strokeStyle = "rgba(101,124,153,.20)";
+    ctx.beginPath(); ctx.arc(cx, cy, r*scale, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = "rgba(139,150,168,.55)";
+    ctx.fillText(r + "m", cx, cy - r*scale + 12);
+  });
+  // crosshair
+  ctx.strokeStyle = "rgba(101,124,153,.18)";
+  ctx.beginPath(); ctx.moveTo(cx, 18); ctx.lineTo(cx, H-18);
+  ctx.moveTo(18, cy); ctx.lineTo(W-18, cy); ctx.stroke();
+
+  // front sector (camera frame, after extrinsics)
+  const half = (Number(lid.front_sector_deg || s.config?.front_sector_deg || 30) * Math.PI/180);
+  const R = (W/2 - 30);
+  ctx.beginPath(); ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, R, -Math.PI/2 - half, -Math.PI/2 + half);
+  ctx.closePath();
+  const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, R);
+  grad.addColorStop(0, "rgba(79,140,255,.02)");
+  grad.addColorStop(1, "rgba(79,140,255,.16)");
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.strokeStyle = "rgba(79,140,255,.30)"; ctx.stroke();
+
+  // labels
+  ctx.fillStyle = "rgba(139,150,168,.65)"; ctx.font = "14px ui-monospace, Consolas, monospace";
+  ctx.fillText("F", cx, 26); ctx.fillText("B", cx, H-26);
+  ctx.fillText("L", 26, cy); ctx.fillText("R", W-26, cy);
+
+  const scan = lid.scan || lastScan;
+  const stale = !lid.fresh;
+  if (scan && Array.isArray(scan.ranges)) {
+    const yaw = Number(s.extrinsics?.yaw_offset_deg || 0);
+    const amin = Number(scan.angle_min || 0), inc = Number(scan.angle_increment || 0);
+    ctx.globalAlpha = stale ? 0.28 : 0.9;
+    for (let i=0; i<scan.ranges.length; i++){
+      const r = Number(scan.ranges[i]);
+      if (!(r > 0)) continue;
+      const a = amin + i*inc;
+      // camera bearing, positive right: beta = -(alpha + yaw)
+      const beta = -((a*180/Math.PI) + yaw) * Math.PI/180;
+      const x = cx + Math.sin(beta) * r * scale;
+      const y = cy - Math.cos(beta) * r * scale;
+      const t = clamp(r / maxR, 0, 1);
+      const rr = Math.round(53 + 190*t);
+      const gg = Math.round(224 - 130*t);
+      const bb = Math.round(192 - 110*t);
+      ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+      ctx.fillRect(x-1.6, y-1.6, 3.2, 3.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // clusters
+  const clusters = lid.clusters || [];
+  clusters.forEach(c => {
+    const r = Number(c.range_m);
+    if (!(r > 0)) return;
+    const b = Number(c.bearing_deg) * Math.PI/180;
+    const x = cx + Math.sin(b) * r * scale;
+    const y = cy - Math.cos(b) * r * scale;
+    const isTarget = (s.fusion?.target_cluster_id != null && c.id === s.fusion.target_cluster_id);
+    ctx.strokeStyle = isTarget ? "#b78cff" : "rgba(245,166,35,.85)";
+    ctx.lineWidth = isTarget ? 2.4 : 1.5;
+    ctx.beginPath(); ctx.arc(x, y, isTarget ? 9 : 5, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = isTarget ? "#b78cff" : "rgba(245,166,35,.9)";
+    ctx.font = "13px ui-monospace, Consolas, monospace";
+    ctx.fillText(String(c.id), x + 12, y - 8);
+  });
+
+  // predicted sector during LIDAR_ONLY
+  const f = s.fusion || {};
+  if (f.state === "LIDAR_ONLY" && f.bearing_deg != null) {
+    const age = Number(f.occlusion_age_s || 0);
+    const pred = Math.min(55, 25 + 10*age) * Math.PI/180;
+    const b = Number(f.bearing_deg) * Math.PI/180;
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R, -Math.PI/2 + b - pred, -Math.PI/2 + b + pred);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(245,166,35,.06)"; ctx.fill();
+    ctx.strokeStyle = "rgba(245,166,35,.35)"; ctx.setLineDash([7,7]); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // last bearing ghost when lost
+  if ((f.state === "LOST") && f.bearing_deg != null) {
+    const b = Number(f.bearing_deg) * Math.PI/180;
+    ctx.strokeStyle = "rgba(255,93,108,.55)"; ctx.lineWidth = 1.6; ctx.setLineDash([5,7]);
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(b)*R, cy - Math.cos(b)*R); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // fused target
+  if (f.valid && f.bearing_deg != null && f.distance_m != null) {
+    const b = Number(f.bearing_deg) * Math.PI/180;
+    const r = Number(f.distance_m);
+    const x = cx + Math.sin(b) * r * scale;
+    const y = cy - Math.cos(b) * r * scale;
+    ctx.strokeStyle = "#b78cff"; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(x, y, 13, 0, Math.PI*2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x-20,y); ctx.lineTo(x+20,y); ctx.moveTo(x,y-20); ctx.lineTo(x,y+20); ctx.stroke();
+    ctx.fillStyle = "#d7c4ff"; ctx.font = "bold 15px ui-monospace, Consolas, monospace";
+    ctx.fillText(fmt(r,1) + "m", x, y - 28);
+  }
+
+  // inside-out occlusion ring for LOST age
+  if (f.state === "LIDAR_ONLY" && f.occlusion_age_s != null) {
+    const frac = clamp(Number(f.occlusion_age_s) / Math.max(0.1, Number(f.occlusion_timeout_s || 3)), 0, 1);
+    ctx.strokeStyle = "rgba(245,166,35,.75)"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy, 26, -Math.PI/2, -Math.PI/2 + Math.PI*2*frac); ctx.stroke();
+  }
+
+  // rover glyph
+  ctx.fillStyle = "#e8edf5";
+  ctx.beginPath(); ctx.moveTo(cx, cy-13); ctx.lineTo(cx-10, cy+10); ctx.lineTo(cx+10, cy+10);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#070a0f"; ctx.beginPath(); ctx.arc(cx, cy+2, 3, 0, Math.PI*2); ctx.fill();
+
+  // stale hint
+  if (stale && scan) {
+    ctx.fillStyle = "rgba(255,93,108,.75)"; ctx.font = "bold 14px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "right"; ctx.fillText("STALE", W-18, 24); ctx.textAlign = "center";
+  }
+}
+
+// camera stream reconnect
+function reconnectCam(){
+  const img = $("camStream");
+  img.src = "/stream?t=" + Date.now();
+}
+$("camStream").addEventListener("load", () => { $("camOff").hidden = true; });
+$("camStream").addEventListener("error", () => {
+  $("camOff").hidden = false;
+  clearTimeout(camRetry);
+  camRetry = setTimeout(reconnectCam, 3500);
+});
+
+// buttons
+$("followBtn").addEventListener("click", async () => {
+  try {
+    const r = await post("/api/follow_nearest", {});
+    toast(r.fallback ? ("follow nearest via enroll_track: " + (r.track_id ?? "ok")) : "follow nearest armed");
+  } catch(e){ toast("follow nearest: " + e.message, true); }
+});
+$("clearBtn").addEventListener("click", async () => {
+  try { await post("/api/clear", {}); toast("camera target cleared"); }
+  catch(e){ toast("clear: " + e.message, true); }
+});
+$("desiredBtn").addEventListener("click", async () => {
+  const v = parseFloat($("desiredInput").value);
+  try { const r = await post("/api/desired_distance", {distance_m:v}); toast("desired distance = " + fmt(r.desired_distance_m) + " m"); }
+  catch(e){ toast("desired distance: " + e.message, true); }
+});
+$("modeMetric").addEventListener("click", async () => {
+  try { await post("/api/mode", {mode:"metric"}); toast("mode = metric (falls back to ratio without depth)"); }
+  catch(e){ toast("mode: " + e.message, true); }
+});
+$("modeRatio").addEventListener("click", async () => {
+  try { await post("/api/mode", {mode:"ratio"}); toast("mode = ratio (bbox height)"); }
+  catch(e){ toast("mode: " + e.message, true); }
+});
+$("yawBtn").addEventListener("click", async () => {
+  const v = parseFloat($("yawInput").value);
+  try {
+    const r = await post("/api/extrinsics", {yaw_offset_deg:v});
+    toast("yaw offset written: " + fmt(r.written.yaw_offset_deg, 1) + "° (hot reload)");
+  } catch(e){ toast("extrinsics: " + e.message, true); }
+});
+$("sourcesBtn").addEventListener("click", applySources);
+$("presetLive").addEventListener("click", () => {
+  $("cameraUrl").value = "http://127.0.0.1:8099";
+  $("lidarUrl").value = "http://127.0.0.1:8098";
+  applySources();
+});
+$("presetSim").addEventListener("click", () => {
+  $("cameraUrl").value = "http://127.0.0.1:8095";
+  $("lidarUrl").value = "http://127.0.0.1:8094";
+  applySources();
+});
+async function applySources(){
+  const camera_url = $("cameraUrl").value.trim();
+  const lidar_url = $("lidarUrl").value.trim();
+  try {
+    const r = await post("/api/sources", {camera_url, lidar_url});
+    lastScan = null;
+    reconnectCam();
+    toast(r.changed ? "sources switched; fused track reset" : "sources unchanged");
+  } catch(e){ toast("sources: " + e.message, true); }
+}
+
+// keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "f" || e.key === "F") $("followBtn").click();
+  if (e.key === "c" || e.key === "C") $("clearBtn").click();
+});
+
+poll();
+requestAnimationFrame(() => { if (S) render(S); });
+</script>
+</body>
+</html>

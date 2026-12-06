@@ -1,0 +1,399 @@
+<title>Team Genesis</title>
+<meta name="description" content="Team Genesis is a student-led humanoid robotics team at VIT Chennai, building RKP for RoboCup@Home 2027 and the Genesis line follower.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&display=swap">
+<style>
+/* layout: one fixed 3D stage; the page is nine full-screen panels that snap, one scene per swipe */
+:root{
+  --page:#0D0520; --ink:#F3EEFF; --muted:#B9ACD8; --rule:#33205F; --dark:#14082B;
+  --violet:#7C3AED; --lilac:#C4B5FD; --green:#2EE08A; --orange:#FF8A3D;
+  --display:"Archivo","Arial Narrow",Arial,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --gut:max(16px,env(safe-area-inset-left,0px)); --gutr:max(16px,env(safe-area-inset-right,0px));
+  --navh:64px;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--page) radial-gradient(120% 80% at 50% 35%,#3B1A7A 0%,#1A0B36 45%,#0D0520 100%) fixed;color:var(--ink);font:400 clamp(15px,1.05vw + 11px,18px)/1.55 var(--body);overflow-x:hidden}
+#gl{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;display:block;z-index:0;opacity:0;transition:opacity .5s}
+.ready #gl{opacity:1}
+main{position:fixed;inset:0;z-index:1;overflow:hidden auto;scroll-snap-type:y mandatory;scroll-behavior:smooth;overscroll-behavior:none;scrollbar-width:none}
+main::-webkit-scrollbar{display:none}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+nav{position:fixed;z-index:5;left:0;right:0;top:env(safe-area-inset-top,0px);display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px var(--gutr) 12px var(--gut);font:700 12px/1 var(--display);letter-spacing:.09em;text-transform:uppercase}
+nav a{text-decoration:none}
+.brand,.links{display:flex;align-items:center;background:rgba(20,8,43,.82);border-radius:999px}
+.brand{gap:9px;padding:5px 14px 5px 6px}
+.brand img{width:28px;height:28px;display:block}
+.links{gap:2px;padding:4px}
+.links a{padding:9px 12px;border-radius:999px;font-weight:600}
+.links a:hover{background:var(--violet)}
+.links a.cta{background:var(--ink);color:var(--dark)}
+
+.beat{position:relative;height:100%;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;padding:var(--navh) var(--gutr) 0 var(--gut)}
+/* panel content snaps in once the scene has arrived */
+.rv{opacity:0;transform:translateY(22px);transition:opacity .16s ease-in,transform .16s ease-in}
+.on .rv{opacity:1;transform:none;transition:opacity .26s ease-out,transform .32s cubic-bezier(.2,.9,.25,1)}
+.on .rv:nth-child(2){transition-delay:.05s}.on .rv:nth-child(3){transition-delay:.1s}.on .rv:nth-child(4){transition-delay:.15s}
+
+.hl span,.lede span,.card p span,.eyebrow span{background:var(--dark);-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:.12em .36em}
+.hl{margin:0;font:800 clamp(1.75rem,4.3vw,3.7rem)/1.3 var(--display);font-stretch:112%;letter-spacing:-.015em;text-wrap:balance}
+.lede{margin:0;font:600 clamp(13px,1.1vw + 9px,18px)/1.4 var(--display);letter-spacing:.06em;text-transform:uppercase}
+.intro{position:absolute;right:var(--gutr);bottom:max(28px,6svh);width:min(calc(100% - var(--gut) - var(--gutr)),36rem);display:flex;flex-direction:column;align-items:flex-start;gap:clamp(10px,1.4vw,18px)}
+.title{margin:0;font:800 clamp(2.6rem,6vw,5rem)/1.2 var(--display);font-stretch:112%;letter-spacing:-.02em}
+.intro p{margin:0;font-size:clamp(1rem,.8vw + .8rem,1.3rem);line-height:1.75}
+.title span,.intro p span{background:var(--dark);-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:.1em .34em}
+.tl{position:absolute;left:0;top:0;margin:0;text-align:center;white-space:nowrap;font:600 clamp(13px,.6vw + 10px,18px)/1.3 var(--display);letter-spacing:.05em;opacity:0}
+.tl b{display:block;font-size:2em;font-weight:800;letter-spacing:0}
+.bl{position:absolute;left:var(--gut);bottom:max(28px,6svh);right:var(--gutr)}
+#line2{position:absolute;right:var(--gutr);top:17svh;width:min(46vw,36rem)}
+
+.card{position:absolute;top:50%;left:var(--gut);width:min(calc(100% - var(--gut) - var(--gutr)),34rem);margin-top:calc(var(--navh)/2);display:flex;flex-direction:column;align-items:flex-start;gap:clamp(10px,1.5vw,20px);translate:0 -50%}
+.r .card{left:auto;right:var(--gutr)}
+.card .hl{font-size:clamp(1.55rem,3.1vw,2.8rem);overflow-wrap:anywhere}
+.card p{margin:0}
+.eyebrow{font:700 13px/1.6 var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--green)}
+.card p span{line-height:1.75}
+.light .hl span,.light .card p span,.light .eyebrow span{background:#5B21B6;color:#fff}
+
+#photos{background:rgba(13,5,32,.9);display:flex;flex-direction:column;justify-content:center;gap:clamp(14px,2.4vw,28px)}
+#photos>*{width:100%;max-width:1180px;margin-inline:auto}
+.gallery{display:grid;gap:clamp(8px,1.2vw,16px);grid-template-columns:1.45fr .9fr 1.1fr;grid-template-rows:1fr 1fr;height:min(66svh,46vw)}
+figure{margin:0;position:relative;overflow:hidden;border-radius:10px;background:var(--dark);min-width:0;min-height:0}
+figure img{display:block;width:100%;height:100%;max-width:100%;object-fit:cover}
+figcaption{position:absolute;left:0;bottom:0;max-width:94%;padding:7px 12px;background:var(--dark);font-size:13px;line-height:1.35}
+.g1,.g2{grid-row:1/3}
+
+.offers{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.offers li{background:var(--dark);border-left:3px solid var(--violet);padding:9px 14px;font-size:.92em;line-height:1.4}
+.offers b{display:block;font:700 1em/1.3 var(--display)}
+.act{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.btn{font:700 13px/1 var(--display);letter-spacing:.09em;text-transform:uppercase;text-decoration:none;background:var(--ink);color:var(--dark);padding:15px 20px;border-radius:999px;border:0;cursor:pointer}
+.btn.ghost{background:var(--dark);color:var(--ink);border:1px solid var(--rule)}
+.mail{background:var(--dark);padding:.3em .6em;user-select:all;overflow-wrap:anywhere}
+.foot{position:absolute;left:var(--gut);right:var(--gutr);bottom:max(14px,env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:space-between;font-size:13px;color:var(--muted)}
+.foot span{background:rgba(20,8,43,.82);padding:.2em .6em;border-radius:6px}
+.foot a{margin-left:14px}.foot a:first-child{margin-left:0}
+
+@media (max-width:760px){
+  :root{--navh:58px}
+  nav{font-size:11px}
+  .brand b{display:none}.brand{padding:5px}
+  .links a{padding:9px 10px}
+  .intro{top:calc(var(--navh) + 2svh);bottom:auto;right:auto;left:var(--gut)}
+  .tl{font-size:13px}
+  #line2{left:var(--gut);right:var(--gutr);top:calc(var(--navh) + 3svh);width:auto}
+  .card,.r .card{top:auto;bottom:max(22px,env(safe-area-inset-bottom,0px));left:var(--gut);right:auto;translate:none;margin:0}
+  #partner .card{bottom:54px}
+  .gallery{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;height:62svh;margin-inline:calc(var(--gut)*-1);padding-inline:var(--gut);width:auto;scrollbar-width:none}
+  .gallery figure{flex:0 0 84%;scroll-snap-align:center}
+  .foot .addr{display:none}
+}
+@media (max-height:720px) and (max-width:760px){.offers i{display:none}.hl{font-size:1.55rem}}
+.offers i{font-style:normal;display:block}
+/* without WebGL the page is still a readable document */
+.nogl,.nogl body{height:auto;overflow:visible}
+.nogl main{position:static;overflow:visible}
+.nogl #gl{display:none}
+.nogl .beat{height:auto;min-height:0;padding-block:14vh}
+.nogl .rv{opacity:1;transform:none}
+.nogl .intro{position:static}.nogl .tl{position:static;display:inline-block;opacity:1;margin:14px 24px 0 0}
+.nogl .card,.nogl .bl,.nogl #line2,.nogl .foot{position:static;translate:none;margin:0}
+.nogl .sr{position:static;width:auto;height:auto;clip-path:none;white-space:normal;font:800 clamp(1.75rem,4.3vw,3.7rem)/1.2 var(--display);margin:0}
+.nogl #b-wall{padding-block:0}.nogl #line2{display:none}.nogl .gallery{height:auto}
+@media (prefers-reduced-motion:reduce){main{scroll-behavior:auto}#gl,.rv,.on .rv{transition:none}}
+</style>
+
+<canvas id="gl" aria-hidden="true"></canvas>
+
+<nav aria-label="Main">
+  <a class="brand" href="#hero"><img src="assets/genesis-logo-80.png" alt="" width="28" height="28"><b>Team Genesis</b></a>
+  <div class="links"><a href="#rkp">RKP</a><a href="#lfr">LFR</a><a href="#team">Team</a><a class="cta" href="#partner">Partner</a></div>
+</nav>
+
+<main>
+  <section class="beat" id="hero">
+    <div class="intro">
+      <h1 class="title rv"><span>We are Team Genesis</span></h1>
+    </div>
+  </section>
+
+  <section class="beat" id="b-wall">
+    <h2 class="sr">We are not only building the next generation of humanoid robots.</h2>
+  </section>
+
+  <section class="beat" id="b-line2">
+    <p class="hl rv" id="line2"><span>But the next generation of engineers, builders and founders.</span></p>
+  </section>
+
+  <section class="beat r" id="rkp">
+    <div class="card">
+      <p class="eyebrow rv"><span>RKP</span></p>
+      <h2 class="hl rv"><span>A low-cost humanoid, built for RoboCup@Home 2027.</span></h2>
+      <p class="rv"><span>A service robot for manipulation, navigation and household tasks, driven by a vision-language-action model. It carries a RealSense D435 depth camera and two SO-101 arms on a mobile base.</span></p>
+    </div>
+  </section>
+
+  <section class="beat light" id="lfr">
+    <div class="card">
+      <p class="eyebrow rv"><span>Genesis LFR</span></p>
+      <h2 class="hl rv"><span>Ultra-high-speed line following.</span></h2>
+      <p class="rv"><span>A 16-channel IR array, N20 gear motors with encoders and a board we laid out ourselves. Racing at IIT Bombay Meshmerize and IIT Madras Shaastra.</span></p>
+    </div>
+  </section>
+
+  <section class="beat" id="team">
+    <div class="card">
+      <p class="eyebrow rv"><span>The team</span></p>
+      <h2 class="hl rv"><span>50+ student engineers across three disciplines.</span></h2>
+      <p class="rv"><span>An independent team of engineering students at VIT Chennai. Every part of both robots is designed, built and programmed by students.</span></p>
+    </div>
+    <p class="tl"><b>12</b>Mechanical</p><p class="tl"><b>10</b>Electrical</p><p class="tl"><b>12</b>Software</p>
+  </section>
+
+  <section class="beat" id="photos" aria-labelledby="ph-h">
+    <h2 class="hl rv" id="ph-h">The people behind the robots.</h2>
+    <div class="gallery rv">
+      <figure class="g1"><img src="photos/team-rkp.webp" width="1100" height="825" loading="lazy" decoding="async" alt="Eight team members gathered around RKP in the lab"><figcaption>The team with RKP v1</figcaption></figure>
+      <figure class="g2"><img src="photos/rkp-assamese.webp" width="825" height="1100" loading="lazy" decoding="async" alt="RKP dressed in a printed shirt and a white and red gamosa at an expo booth"><figcaption>RKP v1 in traditional Assamese clothing</figcaption></figure>
+      <figure class="g3"><img src="photos/assembly.webp" width="1100" height="794" loading="lazy" decoding="async" alt="Four team members holding power tools around the bare frame of the first prototype"><figcaption>Assembling the first prototype</figcaption></figure>
+      <figure class="g4"><img src="photos/meshmerize.webp" width="1100" height="432" loading="lazy" decoding="async" alt="Ten team members standing together outdoors on a college campus"><figcaption>At Rajalakshmi college for the Meshmerize zonals</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="beat" id="partner">
+    <div class="card">
+      <h2 class="hl rv"><span>Partner with Team Genesis.</span></h2>
+      <ul class="offers rv">
+        <li><b>Sponsor a build</b><i>Prototype sponsorship with your name on the chassis and regular technical reports.</i></li>
+        <li><b>Test your components</b><i>Put your parts on our platforms and get benchmark results back.</i></li>
+        <li><b>Meet our engineers first</b><i>Early access to graduating engineers for internships and roles.</i></li>
+      </ul>
+      <div class="act rv">
+        <a class="btn" href="mailto:genesis.vitc@gmail.com?subject=Sponsor%20dossier">Request the sponsor dossier</a>
+        <button class="btn ghost" id="copy" type="button">Copy email</button>
+      </div>
+      <p class="rv"><span class="mail" id="mail">genesis.vitc@gmail.com</span></p>
+    </div>
+    <p class="foot"><span class="addr">Team Genesis, Vellore Institute of Technology, Chennai</span><span><a href="https://www.linkedin.com/company/genesisvitc">LinkedIn</a><a href="https://github.com/TeamGenesisVITC">GitHub</a><a href="https://www.instagram.com/genesis.vitc">Instagram</a></span></p>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/*INLINE:rkp3d.js*/
+</script>
+<script>
+/*INLINE:lfr3d.js*/
+</script>
+<script>
+document.getElementById('copy').addEventListener('click',function(){const b=this,m=document.getElementById('mail');
+ const done=()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy email',1600)};
+ const sel=()=>{const r=document.createRange();r.selectNodeContents(m);const s=getSelection();s.removeAllRanges();s.addRange(r)};
+ try{navigator.clipboard.writeText(m.textContent).then(done,sel)}catch(e){sel()}});
+
+(async function(){
+const root=document.documentElement,cv=document.getElementById('gl');
+if(!window.THREE||!window.GenesisRKP||!window.GenesisLFR){root.classList.add('nogl');return}
+const T=THREE;let renderer;
+try{renderer=new T.WebGLRenderer({canvas:cv,antialias:true,powerPreference:'high-performance'})}catch(e){root.classList.add('nogl');return}
+try{await Promise.race([document.fonts.load('800 100px Archivo'),new Promise(r=>setTimeout(r,1800))])}catch(e){}
+
+const C=h=>new T.Color(h).convertSRGBToLinear(),V=(x,y,z)=>new T.Vector3(x,y,z);
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),sm=x=>{x=clamp(x);return x*x*(3-2*x)},lerp=(a,b,t)=>a+(b-a)*t,bell=x=>Math.exp(-x*x*4);
+const small=Math.min(screen.width,screen.height)<700;
+renderer.setClearColor(0x0D0520);renderer.outputEncoding=T.sRGBEncoding;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(30,1,.05,140);
+const add=(m,p)=>{(p||scene).add(m);return m};
+const std=(hex,o={})=>new T.MeshStandardMaterial({color:C(hex),roughness:.6,...o});
+const flat=(hex,o={})=>new T.MeshBasicMaterial({color:C(hex),toneMapped:false,...o});
+const box=(w,h,d,m,x,y,z,p)=>{const b=add(new T.Mesh(new T.BoxGeometry(w,h,d),m),p);b.position.set(x,y,z);b.castShadow=b.receiveShadow=true;return b};
+const setCam=(p,t,f)=>{cam.fov=f;cam.position.set(p[0],p[1],p[2]);cam.lookAt(t[0],t[1],t[2]);cam.updateProjectionMatrix();cam.updateMatrixWorld()};
+
+// ---- dithered stage: sky and floor quantised to a five-colour ramp with an ordered dither
+const BAYER=`float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}float b4(vec2 a){return b2(.5*a)*.25+b2(a);}float b8(vec2 a){return b4(.5*a)*.25+b2(a);}
+uniform vec3 c[5];uniform float px;
+vec3 ramp(float v){float t=clamp(v,0.,.999)*4.+b8(gl_FragCoord.xy/px);if(t<1.)return c[0];if(t<2.)return c[1];if(t<3.)return c[2];if(t<4.)return c[3];return c[4];}`;
+const U={c:{value:[0,1,2,3,4].map(()=>new T.Color())},px:{value:3}};
+const sky=add(new T.Mesh(new T.SphereGeometry(70,16,12),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,depthTest:false,
+ uniforms:{c:U.c,px:U.px,res:{value:new T.Vector2(1,1)},halo:{value:new T.Vector2(.5,.55)},hs:{value:.6},hy:{value:.4}},
+ vertexShader:`void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+ fragmentShader:BAYER+`uniform vec2 res;uniform vec2 halo;uniform float hs;uniform float hy;
+ void main(){vec2 uv=gl_FragCoord.xy/res;vec2 q=(uv-halo)*vec2(min(res.x/res.y,1.),min(res.y/res.x,1.)*1.);float v=.07+hs*exp(-dot(q,q)/.09)+.3*exp(-abs(uv.y-hy)*7.);gl_FragColor=vec4(ramp(v),1.);}`})));
+sky.renderOrder=-10;sky.frustumCulled=false;
+const floorU={c:U.c,px:U.px,fc:{value:V(0,0,0)},fr:{value:2.6}};
+const floor=add(new T.Mesh(new T.PlaneGeometry(280,280),new T.ShaderMaterial({uniforms:floorU,extensions:{derivatives:true},
+ vertexShader:`varying vec3 wp;void main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+ fragmentShader:BAYER+`uniform vec3 fc;uniform float fr;varying vec3 wp;
+ void main(){float d=length(wp.xz-fc.xz);float v=.09+.6*exp(-d*d/(fr*fr));float cd=length(wp-cameraPosition);
+ vec2 gq=wp.xz/.6;vec2 g=abs(fract(gq-.5)-.5)/fwidth(gq);float ln=1.-min(min(g.x,g.y),1.);v+=ln*.1*(1.-smoothstep(2.5,13.,cd));
+ v=mix(v,.37,smoothstep(8.,34.,cd));gl_FragColor=vec4(ramp(v),1.);}`})));
+floor.rotation.x=-Math.PI/2;floor.renderOrder=-9;
+const shadow=add(new T.Mesh(new T.PlaneGeometry(60,60),new T.ShadowMaterial({color:0x04010c,opacity:.5})));shadow.rotation.x=-Math.PI/2;shadow.position.y=.006;shadow.receiveShadow=true;
+
+// ---- light
+{const es=new T.Scene(),bx=(w,h,d,x,y,z,r,g,b)=>{const m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshBasicMaterial({color:new T.Color(r,g,b),side:T.DoubleSide}));m.position.set(x,y,z);es.add(m)};
+ bx(30,16,30,0,6,0,.05,.02,.12);bx(9,.2,7,0,9,2,5,4.6,5.4);bx(.2,6,10,-9,4,0,1.4,.6,3.2);bx(.2,5,6,9,3,3,2.4,.9,2.2);bx(8,4,.2,0,4,11,1.3,1.2,1.5);bx(8,.2,8,0,-.5,0,.25,.1,.5);
+ const pm=new T.PMREMGenerator(renderer);scene.environment=pm.fromScene(es,.03).texture;pm.dispose()}
+add(new T.HemisphereLight(C('#CFC2FF'),C('#1A0B36'),.5));
+const key=add(new T.DirectionalLight(C('#FFF1E0'),1.25));key.position.set(2.6,5.5,5);key.castShadow=true;
+key.shadow.mapSize.set(small?1024:2048,small?1024:2048);Object.assign(key.shadow.camera,{left:-5,right:5,top:5,bottom:-5,near:.5,far:26});key.shadow.bias=-.0004;key.shadow.radius=5;
+add(new T.DirectionalLight(C('#8B5CF6'),2.4)).position.set(-3.5,3.5,-5);
+add(new T.DirectionalLight(C('#E879F9'),1.0)).position.set(4.5,2.5,-3);
+
+// ---- track
+const MX=-.55,HX=.55,WZ=.55;
+const lineMat=flat('#F3EEFF',{side:T.DoubleSide});
+const ribbon=(pts,w,closed)=>{const cu=new T.CatmullRomCurve3(pts.map(p=>V(p[0],0,p[1])),!!closed),N=600,sp=cu.getSpacedPoints(N),pos=[],idx=[];
+ sp.forEach((p,i)=>{const t=cu.getTangent(i/N),n=V(t.z,0,-t.x).normalize().multiplyScalar(w/2);pos.push(p.x-n.x,.003,p.z-n.z,p.x+n.x,.003,p.z+n.z);if(i){const a=i*2;idx.push(a-2,a-1,a,a-1,a+1,a)}});
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setIndex(idx);add(new T.Mesh(g,lineMat));return{cu,sp,N}};
+const main=ribbon([[-3.4,-11],[-1.7,-6],[.8,-2.4],[HX,.5],[.4,1.9],[.15,3.4],[.05,7],[0,14]],.048);
+const loop=ribbon([[-3.4,-1.2],[-2.7,-3.6],[-.4,-4.9],[2.2,-4.4],[3.7,-2.6],[3.1,-.9],[1.7,-1.5],[-.2,-1.2],[-2.2,-.6]],.048,true);
+const onTrack=z=>{let lo=0,hi=main.N;while(hi-lo>1){const m=(lo+hi)>>1;if(main.sp[m].z<z)lo=m;else hi=m}const t=main.cu.getTangent(lo/main.N);return{p:main.sp[lo],yaw:Math.atan2(t.x,t.z)}};
+{const o=onTrack(3.0),g=add(new T.Group());g.position.copy(o.p);g.rotation.y=o.yaw;const dk=flat('#14082B');
+ for(let i=0;i<8;i++)for(let j=0;j<2;j++)box(.07,.004,.07,(i+j)%2?lineMat:dk,(i-3.5)*.07,.005,(j-.5)*.07,g).castShadow=false}
+
+/*INLINE:dressing.js*/
+
+// ---- robots
+const rk=GenesisRKP.build(T,{}),lf=GenesisLFR.build(T,{});
+if(rk.materials&&rk.materials.face)rk.materials.face.envMapIntensity=.35;
+add(rk.group);const lfw=add(new T.Group());lfw.add(lf.group);
+
+const setPose=a=>rk.setPose({headPan:a[0],headTilt:a[1],L:{pitch:a[2],roll:a[3],elbow:a[4],wrist:a[5],jaw:a[6]},R:{pitch:a[7],roll:a[8],elbow:a[9],wrist:a[10],jaw:a[11]}});
+const HELLO=[0,.05, 0,.12,0,0,0, 0,2.5,.6,0,.45],SHOW=[-.35,0, .5,0,.9,0,.45, 0,.15,0,0,0];
+
+// ---- blocks
+const BW=.36,BH=.2,BD=.18,GAP=.004,BV=.012;
+const TONES=['#3B1A7A','#4C1D95','#5B21B6','#C4B5FD'];
+const rr=(w,h,r)=>{const s=new T.Shape(),x=-w/2,y=-h/2;s.moveTo(x+r,y);s.lineTo(x+w-r,y);s.quadraticCurveTo(x+w,y,x+w,y+r);s.lineTo(x+w,y+h-r);s.quadraticCurveTo(x+w,y+h,x+w-r,y+h);s.lineTo(x+r,y+h);s.quadraticCurveTo(x,y+h,x,y+h-r);s.lineTo(x,y+r);s.quadraticCurveTo(x,y,x+r,y);return s};
+const baseGeo=new T.ExtrudeGeometry(rr(BW-GAP-2*BV,BH-GAP-2*BV,.014),{depth:BD-2*BV,bevelEnabled:true,bevelSize:BV,bevelThickness:BV,bevelSegments:2,curveSegments:3});baseGeo.translate(0,0,-(BD-2*BV)/2);
+const plainMat=['#4C1D95','#C4B5FD','#FF8A3D','#2EE08A'].map(h=>std(h,{roughness:.62,envMapIntensity:.7}));
+const plain=(tone,x,y,z,ry=0,p)=>{const m=add(new T.Mesh(baseGeo,plainMat[tone]),p);m.position.set(x,y,z);m.rotation.y=ry;m.castShadow=m.receiveShadow=true;return m};
+{const g=add(new T.Group());g.position.set(-2.1,0,-.55);g.rotation.y=.3;box(.82,.06,.46,std('#2A1454',{roughness:.8}),0,.03,0,g);
+ for(let j=0;j<3;j++)for(let i=0;i<2;i++)for(let l=0;l<2;l++)if(!(j==2&&i+l==2))plain(0,(i-.5)*BW,.06+BH/2+j*BH,(l-.5)*BD,0,g)}
+const PXS=[1.0,1.8,2.6],PN=[12,10,12],people=[];
+PXS.forEach((x,s)=>{for(let i=0;i<PN[s];i++){const m=plain(s+1,x+(i%2?.185:-.185),BH/2+Math.floor(i/2)*BH,1.25);m.visible=false;people.push(m)}});
+const rng=s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+
+let W=1,H=1,aspect=1,wall=null;
+const heroCam=()=>{const port=aspect<1,D=Math.max(3.05,1.9/(.536*aspect));return{D,py:port?1.75:.95,ty:port?1.55:.68}};
+function buildWall(){
+ if(wall){wall.bricks.forEach(b=>{scene.remove(b.m);b.m.geometry.dispose()});wall.tex.dispose();wall.mat.dispose()}
+ const hc=heroCam();setCam([0,hc.py,WZ+hc.D],[0,hc.ty,0],30);
+ const ray=(sx,sy)=>{const v=V(sx,sy,.5).unproject(cam).sub(cam.position);return cam.position.clone().addScaledVector(v,(WZ+BD/2-cam.position.z)/v.z)};
+ const a=ray(-1,-1),b=ray(1,1),x0=a.x,x1=b.x,y1=b.y,rows=Math.ceil((y1+.3)/BH),xa=x0-.5,xb=x1+.5;
+ const tx0=x0-.2,tw=x1-x0+.4,th=rows*BH,PX=Math.min(930,4096/tw,4000/th),CW=Math.ceil(tw*PX),CHH=Math.ceil(th*PX),CH=CHH+64;
+ const c=document.createElement('canvas');c.width=CW;c.height=CH;const cx=c.getContext('2d');cx.fillStyle='#14082B';cx.fillRect(0,0,CW,CH);
+ TONES.forEach((t,i)=>{cx.fillStyle=t;cx.fillRect(i*64,CHH,64,64)});
+ // the sentence, sized to the part of the wall this screen can see
+ const LINES=aspect<1?['We are not only','building the next','generation of','humanoid robots']:['We are not only building','the next generation','of humanoid robots'];cx.font='800 100px Archivo, Arial, sans-serif';
+ const em=Math.max(...LINES.map(l=>cx.measureText(l).width))/100,fs=Math.min((x1-x0)*.84/em,.2),lh=fs*1.3,bh=lh*LINES.length;
+ let cy=(Math.max(a.y,0)+y1)/2+.06;if(aspect<1)cy=Math.max(cy,1.62+bh/2);const ytop=cy+bh/2,tlx=x0+(x1-x0)*.08;
+ const bricks=[];
+ for(let r=0;r<rows;r++){const off=r%2?0:-BW/2;for(let k=Math.floor((xa-off)/BW);k*BW+off<xb;k++){const bx0=k*BW+off,y0=r*BH,hy=y0+BH/2;
+  const inText=hy>ytop-bh-.12&&hy<ytop+.12;bricks.push({r,x0:bx0,y0,hx:bx0+BW/2,hy,tone:!inText&&((r*7+k*13+700)%9==0)?3:(r*2+k*3+300)%3})}}
+ bricks.forEach(q=>{const x=(q.x0-tx0)*PX,y=(th-q.y0-BH)*PX,w=BW*PX,h=BH*PX;cx.fillStyle=TONES[q.tone];cx.fillRect(x,y,w,h);
+  cx.fillStyle='rgba(255,255,255,.09)';cx.fillRect(x,y,w,h*.08);cx.fillStyle='rgba(0,0,0,.16)';cx.fillRect(x,y+h*.9,w,h*.1)});
+ {let s=9;const R=()=>(s=(s*16807)%2147483647)/2147483647;for(let i=0;i<20000;i++){cx.fillStyle=R()<.5?'rgba(255,255,255,.05)':'rgba(0,0,0,.07)';cx.fillRect(R()*CW,R()*CHH,2+R()*3,2+R()*3)}}
+ cx.fillStyle='#FBF9FF';cx.font='800 '+(fs*PX)+'px Archivo, Arial, sans-serif';cx.textBaseline='alphabetic';
+ LINES.forEach((l,i)=>cx.fillText(l,(tlx-tx0)*PX,(th-(ytop-fs*.95-i*lh))*PX));
+ const tex=new T.CanvasTexture(c);tex.encoding=T.sRGBEncoding;tex.generateMipmaps=false;tex.minFilter=T.LinearFilter;tex.anisotropy=4;
+ const mat=new T.MeshStandardMaterial({map:tex,roughness:.62,envMapIntensity:.7});
+ // order of laying: course by course, back and forth; the block in front of RKP's face goes in last
+ const R=rng(7),fp=V(MX,1.326,.08).project(cam);let gap=null,gd=1e9;
+ bricks.forEach(q=>{const g=baseGeo.clone(),p=g.attributes.position,n=g.attributes.normal,uv=g.attributes.uv,su=(q.tone*64+32)/CW,sv=1-(CHH+32)/CH;
+  for(let i=0;i<p.count;i++){if(n.getZ(i)>.2)uv.setXY(i,(p.getX(i)+q.hx-tx0)/tw,1-(th-p.getY(i)-q.hy)*PX/CH);else uv.setXY(i,su,sv)}
+  q.m=add(new T.Mesh(g,mat));q.m.castShadow=q.m.receiveShadow=true;q.m.visible=false;
+  const pp=V(q.hx,q.hy,WZ+BD/2).project(cam),e=Math.hypot((pp.x-fp.x)*aspect,pp.y-fp.y);if(e<gd){gd=e;gap=q}
+  const dx=q.hx-HX,d=Math.hypot(dx,q.hy-.1);q.hit=q.r<3&&Math.abs(dx)<.42;q.delay=q.hit?0:d*.2;
+  q.v=q.hit?[dx*3+(R()-.5)*1.2,1+R()*1.6,2.4+R()*2.2]:[(R()-.5)*.5,0,(R()<.6?1:-1)*(.3+R()*1.1)];
+  q.w=[(R()-.5)*9,(R()-.5)*6,(R()-.5)*9];q.tl=(q.v[1]+Math.sqrt(q.v[1]*q.v[1]+19.6*(q.hy-.1)))/9.8;
+  q.rest=[Math.round(q.w[0]*q.tl/(Math.PI/2))*Math.PI/2,q.w[1]*q.tl,Math.round(q.w[2]*q.tl/Math.PI)*Math.PI];
+  q.keep=q.hit||R()<.07;q.spin=[(R()-.5)*3,(R()-.5)*3,(R()-.5)*2]});
+ const order=bricks.filter(q=>q!==gap).sort((p,q)=>p.r-q.r||(p.r%2?q.hx-p.hx:p.hx-q.hx));order.forEach((q,i)=>q.i=i);
+ wall={bricks,order,gap,tex,mat,aspect,x0,x1,hc};
+}
+
+// ---- timeline of the pinned opening
+const PB0=.2,PB1=.56,PG=.585,PH=.74,FW=.035;
+function wallState(p,rkx){const N=wall.order.length,f=(p-PB0)/(PB1-PB0),Tm=(p-PH)/.16*2.9;
+ wall.bricks.forEach(q=>{const m=q.m;let l=q===wall.gap?(p-PG)/.03:(f-q.i/N*(1-FW))/FW;
+  if(l<=0){m.visible=false;return}m.visible=true;q.s=1;
+  if(l<1){const e=sm(l),k=1-e;m.position.set(lerp(rkx+.28,q.hx,e),lerp(.85,q.hy,e)+Math.sin(Math.PI*l)*.22,lerp(.18,WZ,e));m.rotation.set(q.spin[0]*k,q.spin[1]*k,q.spin[2]*k);return}
+  const t=Tm-q.delay;if(t<=0){m.position.set(q.hx,q.hy,WZ);m.rotation.set(0,0,0);return}
+  const tt=Math.min(t,q.tl),y=Math.max(.1,q.hy+q.v[1]*tt-4.9*tt*tt),k=sm(tt/q.tl);
+  m.position.set(q.hx+q.v[0]*tt,y,WZ+q.v[2]*tt);m.rotation.set(lerp(q.w[0]*tt,q.rest[0],k*k),q.w[1]*tt,lerp(q.w[2]*tt,q.rest[2],k*k));
+  q.s=q.keep?1:1-sm((t-q.tl-.2)/.45)})}
+const RAMPS={hero:['#0D0520','#1A0B36','#2E1065','#5B21B6','#A78BFA'],violet:['#2E1065','#4C1D95','#6D28D9','#8B5CF6','#DDD6FE'],light:['#B9A6FF','#D6CCFF','#EAE4FF','#F6F3FF','#FFFFFF'],ask:['#3B1A7A','#5B21B6','#7C3AED','#A78BFA','#F3EEFF']};
+const TH={};for(const k in RAMPS)TH[k]=RAMPS[k].flatMap(h=>{const c=new T.Color(h);return[c.r,c.g,c.b]});
+const LW=C('#F3EEFF').toArray(),LD=C('#14082B').toArray();
+const mix=(A,B,t)=>{const o={};for(const k in A)o[k]=A[k].map((v,i)=>lerp(v,B[k][i],t));return o};
+const port=()=>aspect<1;
+// a shot: camera (position, target, fov), theme, line colour, misc [halo, shadow, debris, people], rkp [x,z,ry,visible], lfr [x,z,ry,scale,visible], focus, pose
+function heroShot(p){const hc=wall.hc,N=wall.order.length,f=clamp((p-PB0)/(PB1-PB0)),k=f*(N-1),i0=Math.floor(k),q0=wall.order[i0],q1=wall.order[Math.min(N-1,i0+1)];
+ const follow=clamp(lerp(q0.hx,q1.hx,k-i0)-.3,Math.max(wall.x0+.35,-1.5),Math.min(wall.x1-.35,1.2));
+ const rkx=lerp(MX,lerp(follow,MX,sm((f-.86)/.14)),sm(f/.05)),rkz=lerp(-2.7,0,sm((p-.035)/.125));
+ wallState(p,rkx);
+ const wv=bell((p-.17)/.03),bd=sm((p-PB0)/.02)*(1-sm((p-PB1)/.02)),af=sm((p-PH-.01)/.04);
+ const pose=[-.5*af,.05-.42*(1-sm(p/.04))-.3*bd-.25*af, bd*(.75+.35*Math.sin(k*6.283)),.12*(1-bd),.3*bd,0,.5*bd, 0,.12+2.4*wv,.6*wv,0,.45*wv];
+ const lz=p<PH?lerp(-3.3,.25,Math.pow(clamp((p-.64)/(PH-.64)),2)):lerp(.25,port()?.8:1.25,1-Math.pow(1-clamp((p-PH)/.16),2)),lo=onTrack(lz);
+ const push=1.04-.04*sm(p/.6),s=sm((p-.8)/.15);
+ const A={cp:[0,hc.py,WZ+hc.D*push],ct:[0,hc.ty,0],fov:[30]},B=port()?{cp:[0,2.7,WZ+hc.D*.9],ct:[0,.8,0],fov:[30]}:{cp:[1.0,1.75,5.0],ct:[.72,.22,.5],fov:[34]},c=mix(A,B,s);
+ const fo=[lerp(rkx,lo.p.x,af),lerp(1.15,.2,af),lerp(0,lo.p.z,af)];
+ return{...c,th:TH.hero,ln:LW,m:[.62,.5,1,0],rk:[rkx,rkz,lerp(1.0,0,sm((p-.01)/.07)),1],lf:[lo.p.x,lo.p.z,lo.yaw,4,1],fo,pose}}
+const SECS=[
+ {id:'rkp',shot(t,e){const P=port();return{cp:P?[MX+1.0,1.2,5.4]:[MX+1.5,1.0,3.05],ct:P?[MX,.22,0]:[MX+.93,.77,0],fov:[30],th:TH.violet,ln:LW,m:[.7,.5,0,0],rk:[MX,0,.15+t*.9,1],lf:[.4,3.6,0,4,0],fo:[MX,1.15,0],pose:SHOW}}},
+ {id:'lfr',shot(t,e){const P=port(),o=onTrack(2.72).p,yaw=-.75+(t-.5)*1.3;return{cp:P?[o.x-.3,1.55,o.z+2.2]:[o.x-.72,.5,o.z+1.0],ct:P?[o.x,-.5,o.z]:[o.x-.36,.03,o.z],fov:[30],th:TH.light,ln:LD,m:[.5,.3,0,0],rk:[MX,0,1,0],lf:[o.x,o.z,yaw,3,1],fo:[o.x,.1,o.z],pose:SHOW}}},
+ {id:'team',shot(t,e){const P=port();return{cp:P?[1.8,2.5,13.5]:[.3,1.55,6.6],ct:P?[1.8,.1,1.25]:[.75,.62,1.2],fov:[26],th:TH.hero,ln:LW,m:[.62,.5,0,clamp(e*2.2-1.1)],rk:[MX,-3,0,0],lf:[.4,3.6,0,3,0],fo:[1.8,.6,1.25],pose:HELLO}}},
+ {id:'photos',shot(t,e){const P=port();return{cp:P?[1.8,2.5,13.5]:[.3,1.55,6.6],ct:P?[1.8,.1,1.25]:[.75,.62,1.2],fov:[26],th:TH.hero,ln:LW,m:[.3,.5,0,1],rk:[.95,-3,0,0],lf:[-.05,3,0,4,0],fo:[1.8,.6,1.25],pose:HELLO}}},
+ {id:'partner',shot(t,e){const P=port();return{cp:P?[.5,1.35,6.6]:[0,1.1,4.4],ct:P?[.5,.05,0]:[0,.55,0],fov:[30],th:TH.ask,ln:LW,m:[.75,.5,0,0],rk:[.95,0,-.3,1],lf:[-.05,.15,.6,4,1],fo:[.6,1.0,0],pose:HELLO}}}
+];
+
+
+let lastZ=0;
+function apply(S,time){
+ setCam(S.cp,S.ct,S.fov[0]);
+ S.th.forEach((v,i)=>{const c=U.c.value[i/3|0];if(i%3==0)c.r=v;else if(i%3==1)c.g=v;else c.b=v});
+ lineMat.color.fromArray(S.ln);sky.material.uniforms.hs.value=S.m[0];shadow.material.opacity=S.m[1];
+ rk.group.visible=S.rk[3]>.5;rk.group.position.set(S.rk[0],0,S.rk[1]);rk.group.rotation.y=S.rk[2];setPose(S.pose);
+ lfw.visible=S.lf[4]>.5;lfw.position.set(S.lf[0],0,S.lf[1]);lfw.rotation.y=S.lf[2];lf.group.scale.setScalar(S.lf[3]);
+ const dz=S.lf[1]-lastZ;lastZ=S.lf[1];lf.wheels.forEach(w=>w.rotation.x+=dz/(.016*S.lf[3]));
+ wall.bricks.forEach(q=>{if(q.m.visible){const s=q.s*S.m[2];if(s<.02)q.m.visible=false;else q.m.scale.setScalar(s)}});
+ const n=Math.round(S.m[3]*people.length),per=[0,0,0];people.forEach((m,i)=>{const g=i<12?0:i<22?1:2;m.visible=per[g]++<Math.ceil(n*PN[g]/34)});
+ rk.status.material.emissiveIntensity=2.4+.6*Math.sin(time*2.2);
+ const h=V(S.fo[0],S.fo[1],S.fo[2]).project(cam),hz=V(cam.position.x,0,cam.position.z-90).project(cam);
+ sky.position.copy(cam.position);sky.material.uniforms.halo.value.set((h.x+1)/2,(h.y+1)/2);sky.material.uniforms.hy.value=(hz.y+1)/2;floorU.fc.value.set(S.fo[0],0,S.fo[2]);
+ renderer.render(scene,cam)}
+
+// the playhead: one unit per panel. It runs toward the panel in view at a fixed pace, so every scene
+// change takes the same time however hard the page was flicked.
+const HK=[0,.19,.62,1],DUR=[.9,1.1,1.3,.45,.45,.45,.4,.45],tls=[...document.querySelectorAll('.tl')],beats=[...document.querySelectorAll('.beat')];
+let m=-1,target=0,hold=0,locked=false;const scroller=document.querySelector('main'),DWELL=[.35,.9,.6,.3,.3,.3,.2,0];
+function compose(time){const h=clamp(m+1,0,3),i=Math.min(2,Math.floor(h));let S=heroShot(lerp(HK[i],HK[i+1],h-i));
+ SECS.forEach((s,k)=>{const e=clamp(m-2-k);if(e>0)S=mix(S,s.shot(.5+.22*Math.sin(time*.5+k),e),sm(e))});
+ apply(S,time);beats.forEach((el,k)=>el.classList.toggle('on',Math.abs(m-k)<.22));
+ const o=clamp(2.5-Math.abs(m-5)*5);tls.forEach((el,k)=>{el.style.opacity=o;if(o>0){const v=V(PXS[k],0,1.6).project(cam);el.style.transform='translate('+((v.x+1)/2*W).toFixed(1)+'px,'+((1-v.y)/2*H+6).toFixed(1)+'px) translateX(-50%)'}})}
+function seek(dt){let best=0,bd=1e9;beats.forEach((el,k)=>{const d=Math.abs(el.getBoundingClientRect().top);if(d<bd){bd=d;best=k}});target=best;
+ const lock=bd<3&&(m!==target||performance.now()<hold);if(lock!==locked){locked=lock;scroller.style.overflowY=lock?'hidden':''}
+ if(m===target)return;const dir=target>m?1:-1,seg=Math.max(0,Math.min(7,dir>0?Math.floor(m+1+1e-6):Math.ceil(m+1-1e-6)-1)),gap=Math.abs(target-m);
+ m+=dir*dt/DUR[seg]*(dir<0?1.9:1)*(gap>1.15?1+(gap-1)*3:1);if((target-m)*dir<=0){m=target;hold=dt>1?0:performance.now()+DWELL[target]*1000}}
+
+let rebuild=0;
+function resize(){const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;const dpr=Math.min(window.devicePixelRatio||1,small?1.6:2);
+ renderer.setPixelRatio(dpr);renderer.setSize(w,h,false);W=w;H=h;aspect=w/h;cam.aspect=aspect;sky.material.uniforms.res.value.set(w*dpr,h*dpr);U.px.value=Math.max(2,Math.round(1.6*dpr));
+ if(!wall)buildWall();else if(Math.abs(aspect-wall.aspect)/wall.aspect>.04){clearTimeout(rebuild);rebuild=setTimeout(()=>{buildWall();dirty=true},200)}
+ dirty=true}
+const still=matchMedia('(prefers-reduced-motion: reduce)');let dirty=true,prev=0;
+resize();addEventListener('resize',resize);
+function tick(ms){requestAnimationFrame(tick);if(document.hidden){prev=ms;return}
+ const dt=Math.min(.05,(ms-prev)/1000);prev=ms;seek(still.matches?1e3:dt);compose(still.matches?0:ms/1000)}
+requestAnimationFrame(t=>{prev=t;seek(0);if(target>0)seek(1e3);tick(t);root.classList.add('ready')});
+})();
+</script>

@@ -1,0 +1,571 @@
+{
+  "ok": true,
+  "version": "1.0",
+  "env": {
+    "python": "3.13.4",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "hostname": "Maersk2007",
+    "generated_at": "2026-12-02T05:34:42+00:00",
+    "policy_server": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\follow_demo\\server.py",
+    "gains_file": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\follow_demo\\gains.json",
+    "gains": {
+      "desired_ratio": 0.55,
+      "kp": 252.6926578517937,
+      "ki": 30.871650033706906,
+      "kd": 54.04138592828066,
+      "integral_limit": 2.5,
+      "kt": 63.47980574165895,
+      "kt_d": 6.877308188521358,
+      "deadband": 0.033828589392381155,
+      "turn_deadband": 0.08861935838551582,
+      "max_duty": 130.0,
+      "turn_scale": 0.8,
+      "slow_when_turning": 0.45,
+      "smoothing": 0.502476282824995,
+      "stop_dist": 0.55,
+      "slow_dist": 1.2,
+      "slow_duty": 55.0,
+      "search_delay": 0.4,
+      "search_duty": 35.0,
+      "search_timeout": 10.0
+    }
+  },
+  "memory": {
+    "sim_peak_rss_mb": 68.2,
+    "policy_peak_rss_mb": 34.3,
+    "sim_limit_mb": 300,
+    "under_limit": true
+  },
+  "summary": {
+    "scenarios_ran": [
+      "camera_occlusion",
+      "crowd_crossing",
+      "lost_reacquire",
+      "maintain_distance",
+      "obstacle_stop"
+    ],
+    "passed": [
+      "camera_occlusion",
+      "crowd_crossing",
+      "lost_reacquire",
+      "maintain_distance",
+      "obstacle_stop"
+    ],
+    "failed": []
+  },
+  "scenarios": {
+    "maintain_distance": {
+      "ok": true,
+      "scenario": "maintain_distance",
+      "metrics": {
+        "distance_now": 2.9,
+        "error_now": -0.08,
+        "in_band_frac": 0.8269938650306748,
+        "strict_band_frac": 0.43190184049079755,
+        "min_distance": 2.3,
+        "max_distance": 3.65,
+        "mean_distance": 2.96,
+        "mean_abs_error": 0.225,
+        "collisions": 0,
+        "swaps": 0,
+        "id_losses": 0,
+        "id_changes": 0,
+        "reacquire_events": 0,
+        "ttr_last": null,
+        "ttr_mean": null,
+        "ttr_max": null,
+        "ttr_list": [],
+        "command_flips": 3,
+        "lidar_front_min": 2.1,
+        "forward_cap_violations": 0,
+        "path_length": 2.79,
+        "n_samples": 820,
+        "enrolled_samples": 815,
+        "final_state": "acquired",
+        "final_acquired": true,
+        "peak_rss_mb": 59.0,
+        "rss_mb": 56.4,
+        "status_latency_ms": 5.78,
+        "camera_fps": 30.0,
+        "camera_frames": 1229,
+        "lidar_hz": 15.0,
+        "lidar_seq": 615,
+        "duration_s": 41.02
+      },
+      "episodes": [],
+      "criteria": {
+        "in_band_min": 0.7,
+        "collisions_max": 0,
+        "swaps_max": 0
+      },
+      "pass": {
+        "in_band": true,
+        "no_collision": true,
+        "no_swap": true
+      },
+      "overall_pass": true,
+      "title": "Maintain distance: approach / retreat / lateral / stop",
+      "seed": 7,
+      "enrollment": {
+        "ok": true,
+        "track_id": 1,
+        "label": "person",
+        "modalities": [
+          "sim-appearance"
+        ],
+        "bbox": [
+          281.5,
+          163.0,
+          358.5,
+          424.9
+        ]
+      },
+      "controller": {
+        "mode": "approved follow_demo/server.py",
+        "policy_url": "http://127.0.0.1:8092",
+        "online": true,
+        "online_ticks": 204,
+        "poll_hz": 19.8,
+        "latency_ms": 15.37,
+        "process_alive_at_end": true,
+        "log": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\sim\\logs\\maintain_distance.log"
+      },
+      "wall_elapsed_s": 45.2,
+      "sim_realtime_ratio": 0.91,
+      "memory": {
+        "sim_peak_rss_mb": 58.984375,
+        "policy_peak_rss_mb": 34.1,
+        "sim_limit_mb": 300,
+        "under_limit": true
+      },
+      "sensor_rates": {
+        "camera_fps": 30.0,
+        "lidar_hz": 15.0,
+        "lidar_seq": 615,
+        "status_latency_ms": 5.78
+      },
+      "ports": {
+        "camera": 8095,
+        "lidar": 8094,
+        "dashboard": 8093,
+        "policy": 8092
+      },
+      "interrupted": false
+    },
+    "crowd_crossing": {
+      "ok": true,
+      "scenario": "crowd_crossing",
+      "metrics": {
+        "distance_now": 2.96,
+        "error_now": -0.017,
+        "in_band_frac": 1.0,
+        "strict_band_frac": 0.9612277867528272,
+        "min_distance": 2.95,
+        "max_distance": 3.15,
+        "mean_distance": 3.01,
+        "mean_abs_error": 0.044,
+        "collisions": 0,
+        "swaps": 0,
+        "id_losses": 0,
+        "id_changes": 0,
+        "reacquire_events": 0,
+        "ttr_last": null,
+        "ttr_mean": null,
+        "ttr_max": null,
+        "ttr_list": [],
+        "command_flips": 0,
+        "lidar_front_min": 1.59,
+        "forward_cap_violations": 0,
+        "path_length": 0.05,
+        "n_samples": 624,
+        "enrolled_samples": 619,
+        "final_state": "acquired",
+        "final_acquired": true,
+        "peak_rss_mb": 63.5,
+        "rss_mb": 61.7,
+        "status_latency_ms": 6.05,
+        "camera_fps": 30.0,
+        "camera_frames": 935,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "duration_s": 31.17
+      },
+      "episodes": [],
+      "criteria": {
+        "swaps_max": 0,
+        "in_band_min": 0.5,
+        "collisions_max": 0
+      },
+      "pass": {
+        "in_band": true,
+        "no_collision": true,
+        "no_swap": true
+      },
+      "overall_pass": true,
+      "title": "Crowd crossing: target + 2 distractors",
+      "seed": 11,
+      "enrollment": {
+        "ok": true,
+        "track_id": 1,
+        "label": "person",
+        "modalities": [
+          "sim-appearance"
+        ],
+        "bbox": [
+          420.1,
+          163.0,
+          497.2,
+          424.9
+        ]
+      },
+      "controller": {
+        "mode": "approved follow_demo/server.py",
+        "policy_url": "http://127.0.0.1:8092",
+        "online": true,
+        "online_ticks": 155,
+        "poll_hz": 19.1,
+        "latency_ms": 15.03,
+        "process_alive_at_end": true,
+        "log": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\sim\\logs\\crowd_crossing.log"
+      },
+      "wall_elapsed_s": 35.0,
+      "sim_realtime_ratio": 0.89,
+      "memory": {
+        "sim_peak_rss_mb": 63.50390625,
+        "policy_peak_rss_mb": 34.1,
+        "sim_limit_mb": 300,
+        "under_limit": true
+      },
+      "sensor_rates": {
+        "camera_fps": 30.0,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "status_latency_ms": 6.05
+      },
+      "ports": {
+        "camera": 8095,
+        "lidar": 8094,
+        "dashboard": 8093,
+        "policy": 8092
+      },
+      "interrupted": false
+    },
+    "camera_occlusion": {
+      "ok": true,
+      "scenario": "camera_occlusion",
+      "metrics": {
+        "distance_now": 2.9,
+        "error_now": -0.071,
+        "in_band_frac": 0.9596122778675282,
+        "strict_band_frac": 0.8836833602584814,
+        "min_distance": 2.8,
+        "max_distance": 2.9,
+        "mean_distance": 2.9,
+        "mean_abs_error": 0.08,
+        "collisions": 0,
+        "swaps": 0,
+        "id_losses": 1,
+        "id_changes": 1,
+        "reacquire_events": 1,
+        "ttr_last": 0.1,
+        "ttr_mean": 0.1,
+        "ttr_max": 0.1,
+        "ttr_list": [
+          0.1
+        ],
+        "command_flips": 0,
+        "lidar_front_min": 2.59,
+        "forward_cap_violations": 0,
+        "path_length": 0.1,
+        "n_samples": 624,
+        "enrolled_samples": 619,
+        "final_state": "acquired",
+        "final_acquired": true,
+        "peak_rss_mb": 64.7,
+        "rss_mb": 62.9,
+        "status_latency_ms": 7.0,
+        "camera_fps": 30.0,
+        "camera_frames": 935,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "duration_s": 31.2
+      },
+      "episodes": [
+        {
+          "lost_at": 8.38,
+          "gt_visible_at": 9.53,
+          "reacquired_at": 9.63,
+          "ttr_s": 0.1
+        }
+      ],
+      "criteria": {
+        "ttr_max_s": 2.0,
+        "collisions_max": 0,
+        "swaps_max": 0
+      },
+      "pass": {
+        "no_collision": true,
+        "no_swap": true,
+        "ttr": true
+      },
+      "overall_pass": true,
+      "title": "Camera occlusion (1.5 s) with LiDAR still seeing the target",
+      "seed": 17,
+      "enrollment": {
+        "ok": true,
+        "track_id": 1,
+        "label": "person",
+        "modalities": [
+          "sim-appearance"
+        ],
+        "bbox": [
+          254.0,
+          157.5,
+          336.5,
+          438.1
+        ]
+      },
+      "controller": {
+        "mode": "approved follow_demo/server.py",
+        "policy_url": "http://127.0.0.1:8092",
+        "online": true,
+        "online_ticks": 155,
+        "poll_hz": 19.6,
+        "latency_ms": 29.62,
+        "process_alive_at_end": true,
+        "log": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\sim\\logs\\camera_occlusion.log"
+      },
+      "wall_elapsed_s": 35.6,
+      "sim_realtime_ratio": 0.88,
+      "memory": {
+        "sim_peak_rss_mb": 64.7265625,
+        "policy_peak_rss_mb": 34.0,
+        "sim_limit_mb": 300,
+        "under_limit": true
+      },
+      "sensor_rates": {
+        "camera_fps": 30.0,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "status_latency_ms": 7.0
+      },
+      "ports": {
+        "camera": 8095,
+        "lidar": 8094,
+        "dashboard": 8093,
+        "policy": 8092
+      },
+      "interrupted": false
+    },
+    "obstacle_stop": {
+      "ok": true,
+      "scenario": "obstacle_stop",
+      "metrics": {
+        "distance_now": 3.07,
+        "error_now": 0.096,
+        "in_band_frac": 0.4184168012924071,
+        "strict_band_frac": 0.2956381260096931,
+        "min_distance": 3.0,
+        "max_distance": 4.74,
+        "mean_distance": 3.78,
+        "mean_abs_error": 0.8,
+        "collisions": 0,
+        "swaps": 0,
+        "id_losses": 0,
+        "id_changes": 0,
+        "reacquire_events": 0,
+        "ttr_last": null,
+        "ttr_mean": null,
+        "ttr_max": null,
+        "ttr_list": [],
+        "command_flips": 0,
+        "lidar_front_min": 0.51,
+        "forward_cap_violations": 0,
+        "path_length": 5.93,
+        "n_samples": 624,
+        "enrolled_samples": 619,
+        "final_state": "acquired",
+        "final_acquired": true,
+        "peak_rss_mb": 66.5,
+        "rss_mb": 64.7,
+        "status_latency_ms": 6.39,
+        "camera_fps": 30.0,
+        "camera_frames": 935,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "duration_s": 31.2
+      },
+      "episodes": [],
+      "criteria": {
+        "collisions_max": 0,
+        "front_min_min": 0.35,
+        "forward_violations_max": 2
+      },
+      "pass": {
+        "no_collision": true,
+        "front_clearance": true,
+        "forward_cap": true
+      },
+      "overall_pass": true,
+      "title": "Obstacle stop: low crate enters the LiDAR front sector",
+      "seed": 23,
+      "enrollment": {
+        "ok": true,
+        "track_id": 1,
+        "label": "person",
+        "modalities": [
+          "sim-appearance"
+        ],
+        "bbox": [
+          281.5,
+          163.0,
+          358.5,
+          424.9
+        ]
+      },
+      "controller": {
+        "mode": "approved follow_demo/server.py",
+        "policy_url": "http://127.0.0.1:8092",
+        "online": true,
+        "online_ticks": 155,
+        "poll_hz": 18.9,
+        "latency_ms": 29.08,
+        "process_alive_at_end": true,
+        "log": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\sim\\logs\\obstacle_stop.log"
+      },
+      "wall_elapsed_s": 35.5,
+      "sim_realtime_ratio": 0.88,
+      "memory": {
+        "sim_peak_rss_mb": 66.51171875,
+        "policy_peak_rss_mb": 34.2,
+        "sim_limit_mb": 300,
+        "under_limit": true
+      },
+      "sensor_rates": {
+        "camera_fps": 30.0,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "status_latency_ms": 6.39
+      },
+      "ports": {
+        "camera": 8095,
+        "lidar": 8094,
+        "dashboard": 8093,
+        "policy": 8092
+      },
+      "interrupted": false
+    },
+    "lost_reacquire": {
+      "ok": true,
+      "scenario": "lost_reacquire",
+      "metrics": {
+        "distance_now": 3.07,
+        "error_now": 0.099,
+        "in_band_frac": 0.8336025848142165,
+        "strict_band_frac": 0.6025848142164781,
+        "min_distance": 2.16,
+        "max_distance": 3.48,
+        "mean_distance": 3.02,
+        "mean_abs_error": 0.159,
+        "collisions": 0,
+        "swaps": 0,
+        "id_losses": 2,
+        "id_changes": 2,
+        "reacquire_events": 2,
+        "ttr_last": 0.1,
+        "ttr_mean": 0.12,
+        "ttr_max": 0.15,
+        "ttr_list": [
+          0.15,
+          0.1
+        ],
+        "command_flips": 1,
+        "lidar_front_min": 1.97,
+        "forward_cap_violations": 0,
+        "path_length": 1.21,
+        "n_samples": 624,
+        "enrolled_samples": 619,
+        "final_state": "acquired",
+        "final_acquired": true,
+        "peak_rss_mb": 68.2,
+        "rss_mb": 68.2,
+        "status_latency_ms": 6.89,
+        "camera_fps": 30.0,
+        "camera_frames": 935,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "duration_s": 31.2
+      },
+      "episodes": [
+        {
+          "lost_at": 5.28,
+          "gt_visible_at": 7.08,
+          "reacquired_at": 7.23,
+          "ttr_s": 0.15
+        },
+        {
+          "lost_at": 13.38,
+          "gt_visible_at": 13.38,
+          "reacquired_at": 13.48,
+          "ttr_s": 0.1
+        }
+      ],
+      "criteria": {
+        "ttr_max_s": 2.0,
+        "reacquired": true
+      },
+      "pass": {
+        "ttr": true,
+        "reacquired": true
+      },
+      "overall_pass": true,
+      "title": "Lost target: leaves the camera FOV and returns",
+      "seed": 29,
+      "enrollment": {
+        "ok": true,
+        "track_id": 1,
+        "label": "person",
+        "modalities": [
+          "sim-appearance"
+        ],
+        "bbox": [
+          281.5,
+          163.0,
+          358.5,
+          424.9
+        ]
+      },
+      "controller": {
+        "mode": "approved follow_demo/server.py",
+        "policy_url": "http://127.0.0.1:8092",
+        "online": true,
+        "online_ticks": 155,
+        "poll_hz": 19.8,
+        "latency_ms": 16.14,
+        "process_alive_at_end": true,
+        "log": "C:\\Users\\Ishan\\OneDrive\\Documents\\RKP\\sim\\logs\\lost_reacquire.log"
+      },
+      "wall_elapsed_s": 35.0,
+      "sim_realtime_ratio": 0.89,
+      "memory": {
+        "sim_peak_rss_mb": 68.24609375,
+        "policy_peak_rss_mb": 34.3,
+        "sim_limit_mb": 300,
+        "under_limit": true
+      },
+      "sensor_rates": {
+        "camera_fps": 30.0,
+        "lidar_hz": 15.0,
+        "lidar_seq": 468,
+        "status_latency_ms": 6.89
+      },
+      "ports": {
+        "camera": 8095,
+        "lidar": 8094,
+        "dashboard": 8093,
+        "policy": 8092
+      },
+      "interrupted": false
+    }
+  }
+}

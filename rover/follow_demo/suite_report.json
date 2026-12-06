@@ -1,0 +1,63 @@
+{
+  "current_mean": 0.97674125,
+  "best_mean": 1.104993125,
+  "best_gains": {
+    "desired_ratio": 0.55,
+    "kp": 252.6926578517937,
+    "ki": 30.871650033706906,
+    "kd": 54.04138592828066,
+    "integral_limit": 2.5,
+    "kt": 63.47980574165895,
+    "kt_d": 6.877308188521358,
+    "deadband": 0.033828589392381155,
+    "turn_deadband": 0.08861935838551582,
+    "max_duty": 130.0,
+    "turn_scale": 0.8,
+    "slow_when_turning": 0.45,
+    "smoothing": 0.502476282824995,
+    "stop_dist": 0.55,
+    "slow_dist": 1.2,
+    "slow_duty": 55.0,
+    "search_delay": 0.4,
+    "search_duty": 35.0,
+    "search_timeout": 10.0
+  },
+  "best": {
+    "nominal": {
+      "in_band": 0.9281,
+      "min_dist": 1.383,
+      "max_dist": 4.0,
+      "fov": 1.0,
+      "flips": 12,
+      "pass": true,
+      "fitness": 1.2781
+    },
+    "fast": {
+      "in_band": 0.8088,
+      "min_dist": 0.989,
+      "max_dist": 5.285,
+      "fov": 1.0,
+      "flips": 6,
+      "pass": true,
+      "fitness": 1.1588
+    },
+    "stopgo": {
+      "in_band": 0.9684,
+      "min_dist": 0.844,
+      "max_dist": 2.64,
+      "fov": 1.0,
+      "flips": 4,
+      "pass": true,
+      "fitness": 1.3184
+    },
+    "offset": {
+      "in_band": 0.3684,
+      "min_dist": 0.441,
+      "max_dist": 3.418,
+      "fov": 0.3992,
+      "flips": 5,
+      "pass": false,
+      "fitness": -0.2683
+    }
+  }
+}
