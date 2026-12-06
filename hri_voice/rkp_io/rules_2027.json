@@ -1,0 +1,18 @@
+{
+  "_comment": "RoboCup@Home 2027 rulebook + hardware config. Venue-tunable: edit here, or point RKP_RULES_PATH at another file. Unknown keys are ignored; missing keys fall back to these defaults.",
+  "asr_confidence_threshold": 0.50,
+  "arm_max_payload_kg": 1.5,
+  "arm_max_reach_m": 1.5,
+  "can_climb_stairs": false,
+  "can_open_doors": false,
+  "can_open_drawers": true,
+  "can_pour": false,
+  "referee_free_help": ["door_closed", "out_of_reach", "lid_sealed", "dishwasher_door"],
+  "penalties": {
+    "confirm_question_hri": -15,
+    "handover_pick_place": -100,
+    "wrong_guest_info": -40,
+    "floor_placement": -100
+  },
+  "max_say_words": 25
+}
